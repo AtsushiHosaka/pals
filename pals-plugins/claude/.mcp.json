@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "pals": {
+      "type": "http",
+      "url": "https://api.palschat.site/mcp"
+    }
+  }
+}

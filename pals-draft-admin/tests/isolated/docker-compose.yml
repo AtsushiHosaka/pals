@@ -1,0 +1,82 @@
+name: pals-draft-admin-pfi-isolated
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: pals
+      POSTGRES_PASSWORD: pals-test-admin
+      POSTGRES_USER: pals_test_admin
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pals_test_admin -d pals"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+    ports:
+      - "127.0.0.1::5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+
+  reader-preprovision:
+    image: pgvector/pgvector:pg16
+    environment:
+      PGDATABASE: pals
+      PGHOST: postgres
+      PGPASSWORD: pals-test-admin
+      PGUSER: pals_test_admin
+      PALS_TEST_READER_PASSWORD: pals-test-reader
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./preprovision-reader.sql:/opt/pals/preprovision-reader.sql:ro
+    command:
+      - sh
+      - -ec
+      - >-
+        exec psql --set=ON_ERROR_STOP=1
+        --set=reader_password="$${PALS_TEST_READER_PASSWORD}"
+        --file=/opt/pals/preprovision-reader.sql
+
+  api-pfi-migrate:
+    build:
+      context: ../../..
+      dockerfile: pals-api/Dockerfile
+    environment:
+      PALS_TEST_ADMIN_DATABASE_URL: postgresql://pals_test_admin:pals-test-admin@postgres:5432/pals
+      PALS_TEST_PFI_DIMENSION: "3"
+    depends_on:
+      reader-preprovision:
+        condition: service_completed_successfully
+    command:
+      - python
+      - -c
+      - |
+        import os
+        import psycopg
+        from app.infrastructure.proof_flow_index import render_pfi_catalog_ddl
+
+        with psycopg.connect(os.environ["PALS_TEST_ADMIN_DATABASE_URL"]) as connection:
+            connection.execute("CREATE EXTENSION vector")
+            connection.execute(
+                render_pfi_catalog_ddl(
+                    dimension=int(os.environ["PALS_TEST_PFI_DIMENSION"])
+                )
+            )
+
+  catalog-seed:
+    image: pgvector/pgvector:pg16
+    environment:
+      PGDATABASE: pals
+      PGHOST: postgres
+      PGPASSWORD: pals-test-admin
+      PGUSER: pals_test_admin
+    depends_on:
+      api-pfi-migrate:
+        condition: service_completed_successfully
+    volumes:
+      - ./seed-catalog.sql:/opt/pals/seed-catalog.sql:ro
+    command:
+      - psql
+      - --set=ON_ERROR_STOP=1
+      - --file=/opt/pals/seed-catalog.sql

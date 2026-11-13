@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "pals-math",
+  "version": "0.1.0",
+  "description": "Request mathematical proof generation, Lean verification, and Lean explanations through your PALS account.",
+  "keywords": ["mathematics", "proof", "lean", "verification"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "PALS Math",
+        "shortDescription": "Proofs and Lean verification",
+        "longDescription": "Generate mathematical proofs, verify Lean source, and request explanations of Lean proofs through PALS. Connect your PALS account to use its existing plan and usage balance. Review the maximum usage quote before starting a paid operation. Lean verification evidence and explanations are reported separately; a generated explanation alone does not establish a verified proof.",
+        "defaultPrompt": [
+          "Help me prove a mathematical statement using PALS.",
+          "Verify this Lean source using PALS and show the verification evidence.",
+          "Explain this Lean proof using PALS."
+        ]
+      },
+      "onboardingSkill": "./skills/pals-math/SKILL.md"
+    }
+  }
+}

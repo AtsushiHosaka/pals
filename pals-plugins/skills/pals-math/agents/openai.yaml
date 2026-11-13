@@ -1,0 +1,11 @@
+interface:
+  display_name: "PALS 証明・Lean検証"
+  short_description: "PALSで命題の証明生成、提出Leanの検証、検証済み証明の説明を行います"
+  default_prompt: "$pals-math で、この命題の証明をPALSから取得してください。"
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "pals"
+      description: "PALSの認証付き数学ツール"
+      transport: "streamable_http"
+      url: "https://api.palschat.site/mcp"

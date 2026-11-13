@@ -1,0 +1,14 @@
+# Optional auth-only overlay on the existing API service. It enables neither
+# external proof execution nor workers. Native Cognito is inspected at startup;
+# LocalStack is not accepted as evidence for hosted OAuth readiness.
+services:
+  api:
+    environment:
+      PALS_CIMD_ENABLED: "true"
+      PALS_CIMD_CONNECTION_VERIFICATION: ${PALS_CIMD_CONNECTION_VERIFICATION:-false}
+      PALS_CIMD_PUBLIC_BASE_URL: ${PALS_CIMD_PUBLIC_BASE_URL:?Exact public HTTPS authorization-server origin required}
+      PALS_CIMD_COGNITO_LOGIN_BASE_URL: ${PALS_CIMD_COGNITO_LOGIN_BASE_URL:?Existing real Cognito HTTPS login origin required}
+      PALS_CIMD_CLIENTS: ${PALS_CIMD_CLIENTS:?Exact hosted CIMD to native app-client bindings required}
+      PALS_EXTERNAL_RESOURCE_URL: ${PALS_EXTERNAL_RESOURCE_URL:?Exact HTTPS MCP resource required}
+      PALS_EXTERNAL_AUTHORIZATION_SERVER_URL: ${PALS_EXTERNAL_AUTHORIZATION_SERVER_URL:?Exact facade issuer required}
+      PALS_EXTERNAL_CLIENTS: ${PALS_EXTERNAL_CLIENTS:?Explicit client auth_method classification required}

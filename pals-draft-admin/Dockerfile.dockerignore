@@ -1,0 +1,7 @@
+**
+!pals-draft-admin/
+!pals-draft-admin/**
+pals-draft-admin/.next/
+pals-draft-admin/node_modules/
+pals-draft-admin/playwright-report/
+pals-draft-admin/test-results/

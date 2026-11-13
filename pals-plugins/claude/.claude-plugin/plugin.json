@@ -1,0 +1,14 @@
+{
+  "name": "pals-math",
+  "displayName": "PALS Math",
+  "version": "0.1.0",
+  "description": "Use your PALS account to generate mathematical proofs, verify Lean source, and explain verified Lean proofs.",
+  "author": {
+    "name": "PALS"
+  },
+  "keywords": [
+    "mathematics",
+    "proofs",
+    "lean"
+  ]
+}

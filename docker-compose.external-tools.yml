@@ -1,0 +1,32 @@
+# Add after docker-compose.yml, pals-infra/docker-compose.localstack.yml,
+# and docker-compose.e2e.yml. This optional overlay creates no duplicate app,
+# database, queue, worker, reconciler or verifier. Admission remains opt-in.
+services:
+  api:
+    environment: &external_api
+      PALS_EXTERNAL_ENABLED: "true"
+      PALS_EXTERNAL_HOST_COMPATIBILITY_VERIFIED: ${PALS_EXTERNAL_HOST_COMPATIBILITY_VERIFIED:?Real OAuth compatibility evidence required}
+      PALS_EXTERNAL_ACCEPTING: ${PALS_EXTERNAL_ACCEPTING:-true}
+      PALS_EXTERNAL_ACTIONS: ${PALS_EXTERNAL_ACTIONS:?Per-action admission JSON required}
+      PALS_EXTERNAL_RESOURCE_URL: ${PALS_EXTERNAL_RESOURCE_URL:?Exact MCP resource required}
+      PALS_EXTERNAL_AUTHORIZATION_SERVER_URL: ${PALS_EXTERNAL_AUTHORIZATION_SERVER_URL:?OAuth issuer required}
+      PALS_EXTERNAL_CLIENTS: ${PALS_EXTERNAL_CLIENTS:?Registered clients required}
+      PALS_EXTERNAL_ALLOWED_ORIGINS: ${PALS_EXTERNAL_ALLOWED_ORIGINS:-[]}
+      PALS_EXTERNAL_POLICY: ${PALS_EXTERNAL_POLICY:?Approved resource and action policy required}
+      PALS_VERIFIER_TOOLCHAIN_SHA256: ${PALS_VERIFIER_TOOLCHAIN_SHA256:?Admitted verifier binding required}
+  reconciler:
+    environment: *external_api
+  worker:
+    environment:
+      PALS_EXTERNAL_TOOLS_ENABLED: "true"
+  verifier:
+    environment:
+      PALS_EXTERNAL_TOOLS_ENABLED: "true"
+      PALS_EXTERNAL_EXECUTION_DIRECTORY: /var/lib/pals-external-executions
+    volumes:
+      - type: bind
+        source: ${PALS_EXTERNAL_EXECUTION_HOST_DIR:?Existing persistent directory owned by verifier uid 65532 and mode 0700 required}
+        target: /var/lib/pals-external-executions
+        read_only: false
+        bind:
+          create_host_path: false
