@@ -47,6 +47,7 @@ Web、API、インフラ、データ、監視の各リポジトリはアクセ�
 ```bash
 git submodule update --init --recursive
 make agent-deps
+make api-deps
 make local-cognito-bootstrap
 make pals-up
 ```
