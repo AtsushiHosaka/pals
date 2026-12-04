@@ -196,6 +196,6 @@ explanation, isolated rendering, inline chat and reload. Preserve the independen
 semantic review and ordinary new-Lean/admission requirements. This parent gitlink
 is a review proposal and must not be treated as an accepted deployment release.
 
-## 隣接する typed plane geometry プロファイルとの関係
+## Relation to the adjacent typed plane geometry profile
 
-typed plane geometry の封印済み設計文書（`docs/typed-plane-geometry-v1-design.md`）には、この文書への参照を載せない。封印された manifest がその文書の sha256 を記録しており、追記すると agent の検証器が正しく拒否するため（pals#565）。この文書は、isosceles-midpoint の最初の切片（呼び出し側が構造を与える定理、検査済みのステップ列、準備済みの図の内容）を agent に追加する。その authoring profile は受け入れず、記号の語彙も変えず、候補を実行時のカタログへ昇格もしない。
+Do not link this document from the sealed typed-plane-geometry design document (`docs/typed-plane-geometry-v1-design.md`). The sealed manifest records that document's sha256, so any addition makes the agent's validator reject the manifest (pals#565). This document adds the first slice of the isosceles-midpoint theorem to the agent: caller-structured input, a checked step trace and prepared diagram content. It does not admit that authoring profile, change its symbol vocabulary or promote its candidates into the runtime catalog.
