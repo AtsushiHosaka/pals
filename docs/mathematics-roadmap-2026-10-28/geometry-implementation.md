@@ -195,3 +195,7 @@ then exercise an actual figure request through stored input, Lean proof, ordered
 explanation, isolated rendering, inline chat and reload. Preserve the independent
 semantic review and ordinary new-Lean/admission requirements. This parent gitlink
 is a review proposal and must not be treated as an accepted deployment release.
+
+## Relation to the adjacent typed plane geometry profile
+
+Do not link this document from the sealed typed-plane-geometry design document (`docs/typed-plane-geometry-v1-design.md`). The sealed manifest records that document's sha256, so any addition makes the agent's validator reject the manifest (pals#565). This document adds the first slice of the isosceles-midpoint theorem to the agent: caller-structured input, a checked step trace and prepared diagram content. It does not admit that authoring profile, change its symbol vocabulary or promote its candidates into the runtime catalog.
