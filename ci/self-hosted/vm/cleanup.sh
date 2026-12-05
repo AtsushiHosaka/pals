@@ -86,7 +86,11 @@ files_cleanup() {
     find "$d/_diag" -maxdepth 1 -type f -name '*.log' -mtime +"$((DIAG_MAX_DAYS - 1))" -print 2>/dev/null | remove_list "old _diag logs ($d)"
     if ! runner_busy "$d"; then
       old_entries "$d/_work/_temp" -mmin +30 | remove_list "temp entries ($d)"
-      if [ "$mode" = aggressive ]; then
+      if [ "$mode" = aggressive ] && [ -n "$self" ] && [ "$(dirname "$(readlink -f "/proc/$self/exe" 2>/dev/null || echo /)")" = "$d/bin" ]; then
+        :  # the calling job already downloaded its actions here; keep them
+      elif [ "$mode" = aggressive ] && [ -n "$self" ] && [ "$is_root" = 0 ]; then
+        :  # a job hook running as this runner: same reason
+      elif [ "$mode" = aggressive ]; then
         old_entries "$d/_work/_actions" | remove_list "action caches ($d)"
       elif [ "$mode" = daily ]; then
         # _work/_actions/<owner>/<repo>/<ref>: drop refs not refreshed for ACTIONS_MAX_DAYS (re-downloaded when needed).

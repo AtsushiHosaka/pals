@@ -27,15 +27,17 @@ finish() {
     step "cleanup"
     id="$(gh api "repos/$REPO/actions/runners" --jq ".runners[] | select(.name==\"$NAME\") | .id" 2>/dev/null)"
     [ -n "$id" ] && gh api -X DELETE "repos/$REPO/actions/runners/$id" && echo "deleted runner $NAME on GitHub"
-    orb list | awk '{print $1}' | grep -qx "$M" && orb delete -f "$M" && echo "deleted machine $M"
+    # only a machine this run created
+    [ "$created" = 1 ] && orb list | awk '{print $1}' | grep -qx "$M" && orb delete -f "$M" && echo "deleted machine $M"
   fi
   rm -rf "$T"
   echo; echo "===== summary"; printf '%s' "$results" | awk -F'|' '{printf "  %-6s %s\n", $1, $2}'
 }
-trap finish EXIT
-
 orb list | awk '{print $1}' | grep -qx "$M" && { echo "$M already exists; delete it first (orb delete $M)"; exit 1; }
+created=0
+trap finish EXIT
 step "1. create $M"
+created=1
 orb create --isolated --cpus 2 --memory 3G --disk 20G --user pals-ci ubuntu:noble "$M" >/dev/null && record PASS "create machine" || { record FAIL "create machine"; exit 1; }
 step "2. provision (twice)"
 "$HERE/bin/ci-mini" provision "$M" && record PASS "provision" || { record FAIL "provision"; exit 1; }

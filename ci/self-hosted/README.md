@@ -118,14 +118,21 @@ bin/ci-mini install-watchdog  # 5. launchd に watchdog を登録
 bin/ci-mini status            # 6. 並行運用: 旧 10 個と新 7 個がどちらも online。ジョブは先に取った方へ行く
                               # 7. 実際の PR で pals-infra・pals-api・pals-webfront の CI が新ランナー（-mini）で 1 回ずつ通るのを確認
 bin/ci-mini cutover           # 8. 確認だけ（dry run）
-bin/ci-mini cutover --yes     #    新 7 個が online なら、旧ジョブの終了を待って MacBook の machine を orb stop（登録は残す）
+bin/ci-mini cutover --yes     #    新 7 個が online なら、旧ランナーを空いたものから止め、全部止まったら MacBook の machine を orb stop（登録は残す）
 bin/ci-mini retire-old --yes  # 9. 1 週間 CI が通ったら、旧ランナーを GitHub から削除し、MacBook の machine を orb delete
 ```
 
 ### ロールバック
 
 - `retire-old` の前: `bin/ci-mini rollback` で MacBook の machine を起動します。旧ランナーの登録は残っているので、すぐ online に戻ります。
-  新ランナーも止めるなら Mac mini で `orb stop pals-ci-1 pals-ci-2` を実行します。
+  新ランナーも止めるなら、Mac mini で先に watchdog を外します。外さないと、watchdog が 5 分以内に machine を起動し直します。
+
+  ```bash
+  launchctl bootout gui/$(id -u)/dev.pals.ci-watchdog
+  orb stop pals-ci-1 pals-ci-2
+  ```
+
+  新ランナーに戻すときは `orb start pals-ci-1 pals-ci-2` を実行し、MacBook で `bin/ci-mini install-watchdog` を実行して watchdog を入れ直します。
 - `retire-old` の後: 旧 machine は消えています。MacBook で `CI_MINI_HOST=local` と旧名の topology ファイルを使い、`create-machines` と `register` で作り直します。
 
 ### 登録の決まり（`--replace`）

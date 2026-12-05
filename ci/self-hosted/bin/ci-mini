@@ -71,14 +71,18 @@ sync_toolkit() {
 }
 
 # gh_runner <repo> <name>: "id status busy labels" of a runner, empty when GitHub does not list it.
+# Fails (status 1, message on stderr) when GitHub cannot be asked, so callers never mistake an error for "absent".
 gh_runner() {
-  gh api "repos/$1/actions/runners?per_page=100" --paginate \
-    --jq ".runners[] | select(.name==\"$2\") | [.id, .status, .busy, ([.labels[].name] | sort | join(\",\"))] | @tsv" 2>/dev/null
+  local out
+  out="$(gh api "repos/$1/actions/runners?per_page=100" --paginate \
+    --jq ".runners[] | select(.name==\"$2\") | [.id, .status, .busy, ([.labels[].name] | sort | join(\",\"))] | @tsv" 2>/dev/null)" \
+    || { echo "ci-mini: could not read the runners of $1 from GitHub" >&2; return 1; }
+  printf '%s' "$out"
 }
 
 register_one() {  # machine repo name labels user docker sudo
   local m="$1" repo="$2" name="$3" labels="$4" user="$5" docker="$6" sudo="$7" info status want have i
-  info="$(gh_runner "$repo" "$name")"
+  info="$(gh_runner "$repo" "$name")" || die "GitHub lookup failed; nothing changed for $name"
   status="$(printf '%s' "$info" | cut -f2)"
   echo "== $name ($repo on $m): GitHub says ${status:-not registered}"
   if [ "$status" = online ]; then
@@ -89,12 +93,13 @@ register_one() {  # machine repo name labels user docker sudo
     gh api -X POST "repos/$repo/actions/runners/registration-token" --jq .token | \
       remote add-runner "$m" "$repo" "$name" "$labels" "$user" "$docker" "$sudo" --replace || die "registration of $name failed"
   else
+    # GitHub no longer lists it: local credentials (if any) are stale, so register from scratch.
     gh api -X POST "repos/$repo/actions/runners/registration-token" --jq .token | \
-      remote add-runner "$m" "$repo" "$name" "$labels" "$user" "$docker" "$sudo" || die "registration of $name failed"
+      remote add-runner "$m" "$repo" "$name" "$labels" "$user" "$docker" "$sudo" --reconfigure || die "registration of $name failed"
   fi
   i=0
   while [ $i -lt 24 ]; do
-    info="$(gh_runner "$repo" "$name")"; [ "$(printf '%s' "$info" | cut -f2)" = online ] && break
+    info="$(gh_runner "$repo" "$name" || true)"; [ "$(printf '%s' "$info" | cut -f2)" = online ] && break
     sleep 5; i=$((i + 1))
   done
   [ "$(printf '%s' "$info" | cut -f2)" = online ] || die "$name did not come online within 2 minutes"
@@ -107,7 +112,7 @@ register_one() {  # machine repo name labels user docker sudo
 legacy_check_online() {  # prints legacy runners with GitHub status
   local m repo name info
   rows "$LEGACY_FILE" | while read -r m repo name; do
-    info="$(gh_runner "$repo" "$name")"
+    info="$(gh_runner "$repo" "$name")" || info="GitHub lookup failed"
     printf '  %-18s %-24s %-22s %s\n' "$m" "$repo" "$name" "${info:-not registered}"
   done
 }
@@ -156,7 +161,8 @@ EOF
       [ -n "$row" ] || die "$name is not in $RUNNERS_FILE"
       set -- $row
       m="$1"; repo="$2"; user="$5"
-      id="$(gh_runner "$repo" "$name" | cut -f1)"
+      id="$(gh_runner "$repo" "$name")" || die "GitHub lookup failed; nothing changed for $name"
+      id="$(printf '%s' "$id" | cut -f1)"
       if [ -n "$id" ]; then gh api -X DELETE "repos/$repo/actions/runners/$id" && echo "deleted $name (id $id) on GitHub"; fi
       remote remove-runner "$m" "$user"
     done
@@ -184,7 +190,8 @@ EOF
     command -v gh >/dev/null || die "gh is required on this Mac"
     bad=0
     while read -r m repo name labels user docker sudo; do
-      st="$(gh_runner "$repo" "$name" | cut -f2)"
+      st="$(gh_runner "$repo" "$name")" || die "GitHub lookup failed; cutover refused"
+      st="$(printf '%s' "$st" | cut -f2)"
       [ "$st" = online ] || { echo "  $name: ${st:-not registered}"; bad=1; }
     done <<EOF
 $(rows "$RUNNERS_FILE")
@@ -193,12 +200,27 @@ EOF
     echo "all new runners are online. legacy runners:"
     legacy_check_online
     machines="$(rows "$LEGACY_FILE" | awk '{print $1}' | sort -u | tr '\n' ' ')"
-    if [ "${1:-}" != --yes ]; then echo "dry run. With --yes: wait for legacy jobs to finish, then orb stop $machines"; exit 0; fi
-    i=0
-    while rows "$LEGACY_FILE" | while read -r m repo name; do gh_runner "$repo" "$name" | cut -f3; done | grep -q true; do
-      [ $i -ge 120 ] && die "legacy runners still busy after 60 minutes; try again later"
-      [ $((i % 6)) = 0 ] && echo "waiting for legacy jobs to finish..."
-      sleep 30; i=$((i + 1))
+    if [ "${1:-}" != --yes ]; then echo "dry run. With --yes: stop each legacy runner once it is idle, then orb stop $machines"; exit 0; fi
+    # Drain: inside each legacy machine, stop every runner service whose Runner.Worker is absent (a stopped runner takes
+    # no new job), until all are stopped. GitHub registrations stay, for rollback.
+    for m in $machines; do
+      echo "draining $m (up to 60 min)..."
+      orb -m "$m" -u root bash -s <<'DRAIN' || die "legacy runners in $m still busy after 60 minutes; run cutover --yes again later"
+set -u
+for i in $(seq 1 360); do
+  left=0
+  for f in /etc/systemd/system/actions.runner.*.service; do
+    [ -f "$f" ] || continue
+    u="$(basename "$f")"; systemctl is-active --quiet "$u" || continue
+    d="$(sed -n 's/^WorkingDirectory=//p' "$f" | head -1)"
+    if [ -n "$d" ] && pgrep -f -- "^$d/bin/Runner[.]Worker( |$)" >/dev/null; then left=$((left + 1)); else systemctl stop "$u" && echo "  stopped $u"; fi
+  done
+  [ "$left" = 0 ] && exit 0
+  [ $((i % 6)) = 1 ] && echo "  $left runner(s) still running a job"
+  sleep 10
+done
+exit 1
+DRAIN
     done
     for m in $machines; do orb stop "$m" && echo "stopped $m (runners now offline; kept for rollback)"; done
     mkdir -p "$STATE"; date +%s > "$STATE/cutover-at"
@@ -206,24 +228,38 @@ EOF
     ;;
   rollback)
     machines="$(rows "$LEGACY_FILE" | awk '{print $1}' | sort -u | tr '\n' ' ')"
-    for m in $machines; do orb start "$m" && echo "started $m"; done
+    for m in $machines; do
+      orb start "$m" && echo "started $m"
+      # a drain that stopped part of the services leaves them stopped in a running machine
+      orb -m "$m" -u root bash -c 'for f in /etc/systemd/system/actions.runner.*.service; do [ -f "$f" ] && systemctl start "$(basename "$f")"; done; true'
+    done
     sleep 20; legacy_check_online
-    echo "legacy runners take jobs again (alongside the new ones). To stop the new runners too: ssh $HOST orb stop pals-ci-1 pals-ci-2"
+    echo "legacy runners take jobs again (alongside the new ones). To stop the new runners too, on the CI host:"
+    echo "  launchctl bootout gui/\$(id -u)/dev.pals.ci-watchdog   # else the watchdog starts them again"
+    echo "  orb stop pals-ci-1 pals-ci-2"
+    echo "and to undo: orb start pals-ci-1 pals-ci-2, then ci-mini install-watchdog"
     ;;
   retire-old)
     command -v gh >/dev/null || die "gh is required on this Mac"
     yes=0; force=0
     for a in "$@"; do case "$a" in --yes) yes=1 ;; --force) force=1 ;; esac; done
-    at="$(cat "$STATE/cutover-at" 2>/dev/null || echo 0)"
-    [ "$force" = 1 ] || [ $(( $(date +%s) - at )) -ge 604800 ] || die "cutover was less than 7 days ago (or not recorded); use --force to override"
+    at="$(cat "$STATE/cutover-at" 2>/dev/null || true)"
+    if [ "$force" != 1 ]; then
+      case "$at" in ''|*[!0-9]*) die "no cutover recorded in $STATE/cutover-at; run cutover --yes first (or --force)" ;; esac
+      [ "$at" -gt 0 ] && [ $(( $(date +%s) - at )) -ge 604800 ] || die "cutover was less than 7 days ago; use --force to override"
+    fi
     machines="$(rows "$LEGACY_FILE" | awk '{print $1}' | sort -u | tr '\n' ' ')"
     echo "will delete on GitHub:"; legacy_check_online
     echo "will delete machines (and their docker data): $machines"
     [ "$yes" = 1 ] || { echo "dry run; add --yes to do it (cannot be undone)"; exit 0; }
-    rows "$LEGACY_FILE" | while read -r m repo name; do
-      id="$(gh_runner "$repo" "$name" | cut -f1)"
+    while read -r m repo name; do
+      [ -n "$m" ] || continue
+      id="$(gh_runner "$repo" "$name")" || die "GitHub lookup failed; stopped before deleting $name"
+      id="$(printf '%s' "$id" | cut -f1)"
       [ -n "$id" ] && gh api -X DELETE "repos/$repo/actions/runners/$id" && echo "deleted $name"
-    done
+    done <<EOF
+$(rows "$LEGACY_FILE")
+EOF
     for m in $machines; do orb delete -f "$m" && echo "deleted machine $m"; done
     ;;
   -h|--help|help) sed -n '2,29p' "$0" ;;

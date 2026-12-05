@@ -104,6 +104,8 @@ for m in $machines; do
   out="$(run_timeout 240 orb -m "$m" -u root /opt/pals-ci/vm/health.sh $fixarg --host-epoch "$(( $(date +%s) + ${PALS_CI_TEST_EPOCH_OFFSET:-0} ))" 2>/dev/null)"; rc=$?
   if [ -z "$out" ]; then problem "machine $m: health check gave no answer (exit $rc)"; continue; fi
   echo "$out" | while IFS= read -r line; do log "$m: $line"; done
+  # 0 = healthy, 1 = FAIL lines below; anything else (timeout 142, killed, crashed) is a problem even with output.
+  case "$rc" in 0|1) ;; *) problem "machine $m: health check ended abnormally (exit $rc)" ;; esac
   echo "$out" | grep '^FIXED ' | sed "s/^FIXED /$m: repaired: /" | while IFS= read -r line; do notify "$line" >/dev/null; done
   echo "$out" | grep -q '^FAIL clock: ' && clock_machine="$m"
   fails="$(echo "$out" | grep -E '^FAIL ' | grep -v '^FAIL clock: ' | sed "s/^FAIL /$m: /")"
@@ -143,12 +145,13 @@ fi
 #   < HOST_REFUSE_FREE_GB  also make the job-started hook fail any job that still starts; notify
 # Runners resume by themselves once free space is back above HOST_PAUSE_FREE_GB + HOST_RESUME_MARGIN_GB.
 host_free() { echo "${PALS_CI_FAKE_HOST_FREE_GB:-$(df -k "$HOME" | awk 'NR==2 {printf "%d", $4/1048576}')}"; }
-in_machines() {  # in_machines <description> <command...>: run as root in every running machine
-  local d="$1" m; shift
+in_machines() {  # in_machines <description> <command...>: run as root in every running machine; fails if any failed
+  local d="$1" m bad=0; shift
   for m in $machines; do
-    [ "$(orb_state "$m")" = running ] || continue
-    do_or_say "$d in $m" run_timeout 1800 orb -m "$m" -u root "$@" >/dev/null 2>&1
+    [ "$(orb_state "$m")" = running ] || { [ "$dry" = 1 ] || bad=1; continue; }
+    do_or_say "$d in $m" run_timeout 1800 orb -m "$m" -u root "$@" >/dev/null 2>&1 || { log "$d in $m failed"; bad=1; }
   done
+  return "$bad"
 }
 free_gb="$(host_free)"
 if [ "$free_gb" -lt "$HOST_MIN_FREE_GB" ]; then
@@ -172,9 +175,13 @@ elif [ "$free_gb" -lt "$HOST_PAUSE_FREE_GB" ] || { [ "$guard" != running ] && [ 
   problem "host disk: only ${free_gb}GB free (< $((HOST_PAUSE_FREE_GB + HOST_RESUME_MARGIN_GB))GB): runners paused, jobs wait on GitHub"
 else
   if [ "$guard" != running ]; then
-    in_machines "resume runners" /opt/pals-ci/vm/pause.sh resume
-    [ "$dry" = 1 ] || echo running > "$PALS_CI_HOST_STATE/disk-guard"
-    log "host disk: ${free_gb}GB free again; runners resumed"
+    # Keep the paused state until every machine resumed, so the next run tries again.
+    if in_machines "resume runners" /opt/pals-ci/vm/pause.sh resume; then
+      [ "$dry" = 1 ] || echo running > "$PALS_CI_HOST_STATE/disk-guard"
+      log "host disk: ${free_gb}GB free again; runners resumed"
+    else
+      problem "host disk: ${free_gb}GB free again but not every machine resumed its runners; retrying next run"
+    fi
   fi
   [ "$free_gb" -lt "$HOST_MIN_FREE_GB" ] && problem "host disk: only ${free_gb}GB free after cleanup (cleanup limit ${HOST_MIN_FREE_GB}GB; runners pause below ${HOST_PAUSE_FREE_GB}GB)"
 fi

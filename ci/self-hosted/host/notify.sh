@@ -24,12 +24,15 @@ notify() {
   echo "$now" > "$dir/$key"
   find "$dir" -type f -mtime +7 -delete 2>/dev/null
   msg="[pals-ci $(hostname -s)] $msg"
+  local ok=1
   if [ -n "${NOTIFY_URL:-}" ]; then
     curl -fsS -m 15 -H 'Title: pals-ci' --data-binary "$msg" "$NOTIFY_URL" >/dev/null 2>&1 \
-      || log "notify: POST failed"
+      || { log "notify: POST failed"; ok=0; }
   elif [ -n "${NOTIFY_CMD:-}" ]; then
-    printf '%s\n' "$msg" | run_timeout 30 /bin/sh -c "$NOTIFY_CMD" >/dev/null 2>&1 || log "notify: command failed"
+    printf '%s\n' "$msg" | run_timeout 30 /bin/sh -c "$NOTIFY_CMD" >/dev/null 2>&1 || { log "notify: command failed"; ok=0; }
   fi
+  # A failed delivery is tried again after 15 minutes instead of the full interval.
+  [ "$ok" = 1 ] || echo $((now - ${NOTIFY_MIN_INTERVAL_S:-21600} + 900)) > "$dir/$key"
   log "NOTIFY $msg"
   return 0
 }

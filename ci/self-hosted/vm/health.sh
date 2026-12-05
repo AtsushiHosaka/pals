@@ -80,7 +80,7 @@ check_runners() {
   for d in $(pc_runner_dirs); do
     any=1
     name="$(pc_runner_name "$d")"; unit="$(pc_runner_unit "$d")"
-    if [ -z "$unit" ]; then fail "runner $name: no systemd service installed ($d/.service missing)"; continue; fi
+    if [ -z "$unit" ]; then fail "runner $name: no systemd service installed for $d"; continue; fi
     if ! systemctl is-active --quiet "$unit"; then
       if [ -f "$PALS_CI_STATE_DIR/paused" ]; then echo "WARN runner $name: paused by the disk guard (host disk low)"; continue; fi
       if [ "$fix" = 1 ] && may_restart "$unit"; then

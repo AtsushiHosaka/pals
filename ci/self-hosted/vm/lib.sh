@@ -110,7 +110,7 @@ pc_docker_gb() {
 # Prints why the disk counts as under pressure, or nothing. Test overrides: PALS_CI_FAKE_FREE_GB, _USED_PCT, _DOCKER_GB.
 pc_pressure_reason() {
   local free used dgb root reasons=""
-  root="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)"
+  root="$(timeout 20 docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)"
   [ -n "$root" ] && [ -d "$root" ] || root=/
   free="${PALS_CI_FAKE_FREE_GB:-$(pc_free_gb "$root")}"
   used="${PALS_CI_FAKE_USED_PCT:-$(pc_used_pct "$root")}"
@@ -133,4 +133,12 @@ pc_runner_dirs() {
 
 pc_runner_name() { tr -d '\000\357\273\277' < "$1/.runner" 2>/dev/null | sed -n 's/.*"agentName": *"\([^"]*\)".*/\1/p' | head -1; }
 pc_runner_url() { tr -d '\000\357\273\277' < "$1/.runner" 2>/dev/null | sed -n 's/.*"gitHubUrl": *"\([^"]*\)".*/\1/p' | head -1; }
-pc_runner_unit() { cat "$1/.service" 2>/dev/null; }
+# The service of a runner directory, found in root-owned unit files (never from the runner-writable .service).
+pc_runner_unit() {
+  local f
+  for f in /etc/systemd/system/actions.runner.*.service; do
+    [ -f "$f" ] || continue
+    if grep -qxF "WorkingDirectory=$1" "$f"; then basename "$f"; return 0; fi
+  done
+  return 0
+}

@@ -34,8 +34,11 @@ if [ ! -d "$slots" ] || [ ! -w "$held" ]; then
   pc_log "$C" "slot directory $PALS_CI_RUN_DIR missing or not writable; running without the job limit"
 else
   # The maintenance lock is taken exclusively while docker is being pruned; wait for it to end.
-  if ! flock -s -w 1800 "$PALS_CI_RUN_DIR/maint.lock" true 2>/dev/null; then
-    pc_log "$C" "maintenance lock still held after 30 min; continuing"
+  if ! flock -s -w 3900 "$PALS_CI_RUN_DIR/maint.lock" true 2>/dev/null; then
+    # Never run beside a cleanup that may prune docker: fail visibly instead.
+    pc_log "$C" "maintenance still running after 65 min; failing this job so it can be re-run"
+    echo "::error::pals-ci: machine maintenance did not finish within 65 min; re-run this job" >&2
+    exit 1
   fi
   start="$(pc_now)"; last_log=0; got=""
   while :; do
@@ -59,6 +62,12 @@ else
     fi
     sleep 5
   done
+  # The disk guard may have switched to refuse while this job waited; the slot is released when the hook exits.
+  if [ -f "$PALS_CI_STATE_DIR/refuse-jobs" ]; then
+    pc_log "$C" "refusing the job after the slot wait: the CI host's disk is nearly full (disk guard)"
+    echo "::error::pals-ci: the CI host's disk is nearly full; this runner refuses new jobs until space is freed. Re-run later." >&2
+    exit 1
+  fi
   marker="$held/$got"
   printf '%s %s %s\n' "$runner" "$worker" "$(pc_now)" > "$marker"
   # The lock lives as long as fd 9 is open. Hand it to a detached holder that keeps it until the job-completed hook

@@ -58,11 +58,13 @@ getent group "$PALS_CI_GROUP" >/dev/null || { groupadd --system "$PALS_CI_GROUP"
 mkdir -p /etc/docker
 if ! cmp -s "$here/systemd/docker-daemon.json" /etc/docker/daemon.json 2>/dev/null; then
   install -m 0644 "$here/systemd/docker-daemon.json" /etc/docker/daemon.json
-  if [ "$(pc_other_jobs "")" = 0 ]; then
-    systemctl restart docker.service; say "docker: log limits set, engine restarted"
-  else
-    say "docker: log limits written; a job is running, they apply at the next engine restart"
-  fi
+  # Hold the maintenance lock (job-started hooks wait for it) while checking for jobs and restarting.
+  restarted=0
+  if [ -f "$PALS_CI_RUN_DIR/maint.lock" ]; then exec 8<"$PALS_CI_RUN_DIR/maint.lock"; flock -x -w 60 8 || true; fi
+  if [ "$(pc_other_jobs "")" = 0 ]; then systemctl restart docker.service; restarted=1; fi
+  if [ -f "$PALS_CI_RUN_DIR/maint.lock" ]; then exec 8<&-; fi
+  if [ "$restarted" = 1 ]; then say "docker: log limits set, engine restarted"
+  else say "docker: log limits written; a job is running, they apply at the next engine restart"; fi
 fi
 systemctl enable --now docker.service >/dev/null 2>&1 || true
 
