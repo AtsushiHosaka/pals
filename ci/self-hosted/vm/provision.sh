@@ -33,6 +33,8 @@ PACKAGES=(
   libxcomposite1 libxdamage1 libxrandr2 libpango-1.0-0 libcairo2 xvfb
   fonts-liberation fonts-noto-color-emoji fonts-ipafont-gothic fonts-wqy-zenhei fonts-unifont fonts-freefont-ttf
   fonts-tlwg-loma-otf xfonts-cyrillic xfonts-scalable
+  # pals-api OCR tests run the same Tesseract and language data as the API image (pals-api/Dockerfile).
+  tesseract-ocr tesseract-ocr-eng tesseract-ocr-jpn tesseract-ocr-chi-sim tesseract-ocr-chi-tra
 )
 
 # 1. packages ---------------------------------------------------------------------------------
