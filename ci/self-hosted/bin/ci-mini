@@ -1,0 +1,267 @@
+#!/bin/bash
+# ci-mini: run on the MacBook (where `gh` is logged in) to build and operate the self-hosted runners on the CI host.
+# It reaches the CI host over ssh (CI_MINI_HOST) and runs host/mini.sh there; GitHub calls (tokens, runner lists,
+# deletions) are made here with `gh`. Registration tokens are piped through ssh into the machine, never printed.
+#
+# Settings: environment or ~/.config/pals-ci/ci-mini.conf
+#   CI_MINI_HOST        ssh destination of the CI host over Tailscale: user@<Tailscale name or 100.x address>, key login.
+#                       Kept in ~/.config/pals-ci/ci-mini.conf, not in the repository. "local" = this Mac (tests only)
+#   CI_MINI_REMOTE_DIR  where the toolkit lives on the CI host (default: pals-ci, relative to its home)
+#   CI_MINI_RUNNERS_FILE / CI_MINI_MACHINES_FILE   other topology files (local mode only; tests)
+#
+# usage: ci-mini COMMAND [args]
+#   doctor                 ssh reachability and host facts (OS, memory, disk, OrbStack, power, machines)
+#   sync                   copy this toolkit to the CI host
+#   setup-host             sync, then print the one sudo command the owner runs on the CI host
+#   create-machines        sync, create missing machines, provision them
+#   provision [MACHINE..]  sync, re-run provisioning (idempotent)
+#   register [NAME..]      register runners from config/runners.conf (all by default) and wait until online
+#   deregister NAME..      delete runners on GitHub and remove them from their machine
+#   install-watchdog       sync, install the launchd watchdog on the CI host
+#   status                 GitHub view of all runners (new and legacy) + CI host view
+#   health [MACHINE..]     read-only health of the machines
+#   logs [watchdog | MACHINE [UNIT]]
+#   cutover [--yes]        new runners all online -> stop the legacy MacBook machines (runners go offline, kept)
+#   rollback               start the legacy MacBook machines again
+#   retire-old [--yes] [--force]   7+ days after cutover: delete legacy runners on GitHub and the legacy machines
+set -u
+CI_HOME="$(cd "$(dirname "$0")/.." && pwd)"
+env_host="${CI_MINI_HOST:-}"
+# shellcheck disable=SC1091
+[ -r "$HOME/.config/pals-ci/ci-mini.conf" ] && . "$HOME/.config/pals-ci/ci-mini.conf"
+HOST="${env_host:-${CI_MINI_HOST:-}}"   # the environment wins over the file
+RDIR="${CI_MINI_REMOTE_DIR:-pals-ci}"
+RUNNERS_FILE="${CI_MINI_RUNNERS_FILE:-$CI_HOME/config/runners.conf}"
+MACHINES_FILE="${CI_MINI_MACHINES_FILE:-$CI_HOME/config/machines.conf}"
+LEGACY_FILE="${CI_MINI_LEGACY_FILE:-$CI_HOME/config/legacy.conf}"
+STATE="$HOME/.local/state/pals-ci"
+PATH="$HOME/.orbstack/bin:/Applications/OrbStack.app/Contents/MacOS/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+die() { echo "ci-mini: $*" >&2; exit 1; }
+rows() { grep -vE '^[[:space:]]*(#|$)' "$1"; }
+need_host() {
+  [ -n "$HOST" ] || die "set CI_MINI_HOST (user@<Tailscale name or 100.x address> of the CI host) in ~/.config/pals-ci/ci-mini.conf"
+  case "$HOST" in *.local|*.local:*) die "CI_MINI_HOST=$HOST: use the Tailscale name or address, not .local (mDNS does not reach over Tailscale)" ;; esac
+}
+
+# remote <mini.sh args...>: run host/mini.sh on the CI host (stdin passes through).
+remote() {
+  need_host
+  if [ "$HOST" = local ]; then
+    PALS_CI_HOME="$CI_HOME" PALS_CI_MACHINES_FILE="$MACHINES_FILE" PALS_CI_RUNNERS_FILE="$RUNNERS_FILE" \
+      /bin/bash "$CI_HOME/host/mini.sh" "$@"
+  else
+    local q="" a
+    for a in "$@"; do q="$q $(printf '%q' "$a")"; done
+    ssh -o BatchMode=yes -o ConnectTimeout=15 "$HOST" "/bin/bash \"\$HOME/$RDIR/host/mini.sh\"$q"
+  fi
+}
+
+sync_toolkit() {
+  need_host
+  [ "$HOST" = local ] && return 0
+  set -o pipefail
+  COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$CI_HOME" -cf - README.md bin config host vm | \
+    ssh -o BatchMode=yes -o ConnectTimeout=15 "$HOST" "set -e; d=\"\$HOME/$RDIR\"; rm -rf \"\$d.new\"; mkdir -p \"\$d.new\"
+      tar -C \"\$d.new\" -xf -; chmod +x \"\$d.new\"/host/*.sh \"\$d.new\"/bin/*
+      rm -rf \"\$d.old\"; if [ -d \"\$d\" ]; then mv \"\$d\" \"\$d.old\"; fi; mv \"\$d.new\" \"\$d\"; rm -rf \"\$d.old\"" \
+    || die "sync to $HOST failed"
+  set +o pipefail
+  echo "synced toolkit to $HOST:~/$RDIR"
+}
+
+# gh_runner <repo> <name>: "id status busy labels" of a runner, empty when GitHub does not list it.
+# Fails (status 1, message on stderr) when GitHub cannot be asked, so callers never mistake an error for "absent".
+gh_runner() {
+  local out
+  out="$(gh api "repos/$1/actions/runners?per_page=100" --paginate \
+    --jq ".runners[] | select(.name==\"$2\") | [.id, .status, .busy, ([.labels[].name] | sort | join(\",\"))] | @tsv" 2>/dev/null)" \
+    || { echo "ci-mini: could not read the runners of $1 from GitHub" >&2; return 1; }
+  printf '%s' "$out"
+}
+
+register_one() {  # machine repo name labels user docker sudo
+  local m="$1" repo="$2" name="$3" labels="$4" user="$5" docker="$6" sudo="$7" info status want have i
+  info="$(gh_runner "$repo" "$name")" || die "GitHub lookup failed; nothing changed for $name"
+  status="$(printf '%s' "$info" | cut -f2)"
+  echo "== $name ($repo on $m): GitHub says ${status:-not registered}"
+  if [ "$status" = online ]; then
+    # Already online: re-apply hooks/service; with no token the machine refuses if it does not hold this runner.
+    remote add-runner "$m" "$repo" "$name" "$labels" "$user" "$docker" "$sudo" </dev/null \
+      || die "$name is online on GitHub but not registered in $m; not replacing an online runner"
+  elif [ "$status" = offline ]; then
+    gh api -X POST "repos/$repo/actions/runners/registration-token" --jq .token | \
+      remote add-runner "$m" "$repo" "$name" "$labels" "$user" "$docker" "$sudo" --replace || die "registration of $name failed"
+  else
+    # GitHub no longer lists it: local credentials (if any) are stale, so register from scratch.
+    gh api -X POST "repos/$repo/actions/runners/registration-token" --jq .token | \
+      remote add-runner "$m" "$repo" "$name" "$labels" "$user" "$docker" "$sudo" --reconfigure || die "registration of $name failed"
+  fi
+  i=0
+  while [ $i -lt 24 ]; do
+    info="$(gh_runner "$repo" "$name" || true)"; [ "$(printf '%s' "$info" | cut -f2)" = online ] && break
+    sleep 5; i=$((i + 1))
+  done
+  [ "$(printf '%s' "$info" | cut -f2)" = online ] || die "$name did not come online within 2 minutes"
+  want="$(printf 'ARM64,Linux,self-hosted,%s' "$labels" | tr ',' '\n' | sort | paste -sd, -)"
+  have="$(printf '%s' "$info" | cut -f4)"
+  [ "$want" = "$have" ] || die "$name is online but its labels are '$have', expected '$want' (deregister and register again)"
+  echo "   online, labels $have"
+}
+
+legacy_check_online() {  # prints legacy runners with GitHub status
+  local m repo name info
+  rows "$LEGACY_FILE" | while read -r m repo name; do
+    info="$(gh_runner "$repo" "$name")" || info="GitHub lookup failed"
+    printf '  %-18s %-24s %-22s %s\n' "$m" "$repo" "$name" "${info:-not registered}"
+  done
+}
+
+cmd="${1:-help}"; [ $# -gt 0 ] && shift
+case "$cmd" in
+  doctor)
+    need_host
+    if [ "$HOST" != local ]; then
+      ssh -o BatchMode=yes -o ConnectTimeout=15 "$HOST" true || die "cannot ssh to $HOST (key login must work without a password)"
+      echo "ssh $HOST: ok"
+      sync_toolkit
+    fi
+    remote doctor
+    ;;
+  sync) sync_toolkit ;;
+  setup-host)
+    sync_toolkit
+    cat <<EOF
+The owner runs this once on the CI host (it asks for the owner's macOS password; ci-mini never types it):
+    ssh -t $HOST 'sudo ~/$RDIR/host/host-setup.sh'
+Then, as the owner on the CI host: orb stop && orb start   (applies the 10 GiB / 6 CPU limit), and continue with
+    ci-mini create-machines
+EOF
+    ;;
+  create-machines) sync_toolkit; remote create-machines ;;
+  provision)
+    sync_toolkit
+    ms="$*"; [ -n "$ms" ] || ms="$(rows "$MACHINES_FILE" | awk '{print $1}')"
+    for m in $ms; do remote provision "$m" || exit 1; done
+    ;;
+  register)
+    command -v gh >/dev/null || die "gh is required on this Mac"
+    only=" $* "
+    while read -r m repo name labels user docker sudo; do
+      if [ "$only" != "  " ]; then case "$only" in *" $name "*) ;; *) continue ;; esac; fi
+      register_one "$m" "$repo" "$name" "$labels" "$user" "$docker" "$sudo" </dev/null || exit 1
+    done <<EOF
+$(rows "$RUNNERS_FILE")
+EOF
+    ;;
+  deregister)
+    [ $# -gt 0 ] || die "give runner names"
+    for name in "$@"; do
+      row="$(rows "$RUNNERS_FILE" | awk -v n="$name" '$3==n')"
+      [ -n "$row" ] || die "$name is not in $RUNNERS_FILE"
+      set -- $row
+      m="$1"; repo="$2"; user="$5"
+      id="$(gh_runner "$repo" "$name")" || die "GitHub lookup failed; nothing changed for $name"
+      id="$(printf '%s' "$id" | cut -f1)"
+      if [ -n "$id" ]; then gh api -X DELETE "repos/$repo/actions/runners/$id" && echo "deleted $name (id $id) on GitHub"; fi
+      remote remove-runner "$m" "$user"
+    done
+    ;;
+  install-watchdog)
+    sync_toolkit
+    need_host
+    if [ "$HOST" = local ]; then die "not on this Mac"; fi
+    ssh -o BatchMode=yes "$HOST" "/bin/bash \"\$HOME/$RDIR/host/install-watchdog.sh\""
+    ;;
+  status)
+    command -v gh >/dev/null || die "gh is required on this Mac"
+    echo "== GitHub: new runners"
+    rows "$RUNNERS_FILE" | while read -r m repo name labels user docker sudo; do
+      printf '  %-10s %-24s %-24s %s\n' "$m" "$repo" "$name" "$(gh_runner "$repo" "$name" | cut -f2-3 | tr '\t' ' ' || true)"
+    done
+    echo "== GitHub: legacy runners (MacBook)"
+    legacy_check_online
+    echo "== CI host"
+    remote status
+    ;;
+  health) remote health "$@" ;;
+  logs) remote logs "$@" ;;
+  cutover)
+    command -v gh >/dev/null || die "gh is required on this Mac"
+    bad=0
+    while read -r m repo name labels user docker sudo; do
+      st="$(gh_runner "$repo" "$name")" || die "GitHub lookup failed; cutover refused"
+      st="$(printf '%s' "$st" | cut -f2)"
+      [ "$st" = online ] || { echo "  $name: ${st:-not registered}"; bad=1; }
+    done <<EOF
+$(rows "$RUNNERS_FILE")
+EOF
+    [ "$bad" = 0 ] || die "not every new runner is online; cutover refused"
+    echo "all new runners are online. legacy runners:"
+    legacy_check_online
+    machines="$(rows "$LEGACY_FILE" | awk '{print $1}' | sort -u | tr '\n' ' ')"
+    if [ "${1:-}" != --yes ]; then echo "dry run. With --yes: stop each legacy runner once it is idle, then orb stop $machines"; exit 0; fi
+    # Drain: inside each legacy machine, stop every runner service whose Runner.Worker is absent (a stopped runner takes
+    # no new job), until all are stopped. GitHub registrations stay, for rollback.
+    for m in $machines; do
+      echo "draining $m (up to 60 min)..."
+      orb -m "$m" -u root bash -s <<'DRAIN' || die "legacy runners in $m still busy after 60 minutes; run cutover --yes again later"
+set -u
+for i in $(seq 1 360); do
+  left=0
+  for f in /etc/systemd/system/actions.runner.*.service; do
+    [ -f "$f" ] || continue
+    u="$(basename "$f")"; systemctl is-active --quiet "$u" || continue
+    d="$(sed -n 's/^WorkingDirectory=//p' "$f" | head -1)"
+    if [ -n "$d" ] && pgrep -f -- "^$d/bin/Runner[.]Worker( |$)" >/dev/null; then left=$((left + 1)); else systemctl stop "$u" && echo "  stopped $u"; fi
+  done
+  [ "$left" = 0 ] && exit 0
+  [ $((i % 6)) = 1 ] && echo "  $left runner(s) still running a job"
+  sleep 10
+done
+exit 1
+DRAIN
+    done
+    for m in $machines; do orb stop "$m" && echo "stopped $m (runners now offline; kept for rollback)"; done
+    mkdir -p "$STATE"; date +%s > "$STATE/cutover-at"
+    echo "cutover done $(date). After 7 days with green CI: ci-mini retire-old --yes"
+    ;;
+  rollback)
+    machines="$(rows "$LEGACY_FILE" | awk '{print $1}' | sort -u | tr '\n' ' ')"
+    for m in $machines; do
+      orb start "$m" && echo "started $m"
+      # a drain that stopped part of the services leaves them stopped in a running machine
+      orb -m "$m" -u root bash -c 'for f in /etc/systemd/system/actions.runner.*.service; do [ -f "$f" ] && systemctl start "$(basename "$f")"; done; true'
+    done
+    sleep 20; legacy_check_online
+    echo "legacy runners take jobs again (alongside the new ones). To stop the new runners too, on the CI host:"
+    echo "  launchctl bootout gui/\$(id -u)/dev.pals.ci-watchdog   # else the watchdog starts them again"
+    echo "  orb stop pals-ci-1 pals-ci-2"
+    echo "and to undo: orb start pals-ci-1 pals-ci-2, then ci-mini install-watchdog"
+    ;;
+  retire-old)
+    command -v gh >/dev/null || die "gh is required on this Mac"
+    yes=0; force=0
+    for a in "$@"; do case "$a" in --yes) yes=1 ;; --force) force=1 ;; esac; done
+    at="$(cat "$STATE/cutover-at" 2>/dev/null || true)"
+    if [ "$force" != 1 ]; then
+      case "$at" in ''|*[!0-9]*) die "no cutover recorded in $STATE/cutover-at; run cutover --yes first (or --force)" ;; esac
+      [ "$at" -gt 0 ] && [ $(( $(date +%s) - at )) -ge 604800 ] || die "cutover was less than 7 days ago; use --force to override"
+    fi
+    machines="$(rows "$LEGACY_FILE" | awk '{print $1}' | sort -u | tr '\n' ' ')"
+    echo "will delete on GitHub:"; legacy_check_online
+    echo "will delete machines (and their docker data): $machines"
+    [ "$yes" = 1 ] || { echo "dry run; add --yes to do it (cannot be undone)"; exit 0; }
+    while read -r m repo name; do
+      [ -n "$m" ] || continue
+      id="$(gh_runner "$repo" "$name")" || die "GitHub lookup failed; stopped before deleting $name"
+      id="$(printf '%s' "$id" | cut -f1)"
+      [ -n "$id" ] && gh api -X DELETE "repos/$repo/actions/runners/$id" && echo "deleted $name"
+    done <<EOF
+$(rows "$LEGACY_FILE")
+EOF
+    for m in $machines; do orb delete -f "$m" && echo "deleted machine $m"; done
+    ;;
+  -h|--help|help) sed -n '2,29p' "$0" ;;
+  *) die "unknown command $cmd (ci-mini help)" ;;
+esac

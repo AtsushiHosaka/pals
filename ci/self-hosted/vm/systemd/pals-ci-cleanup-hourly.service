@@ -1,0 +1,8 @@
+[Unit]
+Description=pals-ci light cleanup (old temp files, pytest dirs, runner _diag logs)
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+ExecStart=/opt/pals-ci/vm/cleanup.sh --light

@@ -1,0 +1,9 @@
+[Unit]
+Description=pals-ci machine health check and self-repair
+
+[Service]
+Type=oneshot
+TimeoutStartSec=5min
+# Exit status 1 only means "something is FAIL"; the findings are in the journal.
+SuccessExitStatus=1
+ExecStart=/opt/pals-ci/vm/health.sh --fix
