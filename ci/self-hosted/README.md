@@ -48,7 +48,7 @@ Mac mini の非ログイン ssh では `orb` が PATH にありません。ス�
 
 - OrbStack 全体: メモリ 8 GiB、CPU 4（`host-setup.sh`）。Mac mini は 16 GB で、2026-12-05 時点で swap を 5 GB 中 4.2 GB 使っていました。
 - machine ごと: CPU 3、メモリ 4 GiB、ディスク 60 GiB（`orb create` の上限）。
-- 同時ジョブ数: machine ごとに 1（`max_jobs`）。job-started hook が `flock` のスロットを取るまで待ち、待っている間は 60 秒ごとにジョブのログへ書きます。
+- 同時ジョブ数: machine ごとに 2（`max_jobs`）。1 だと、長い job の後ろで待つ短い job が workflow の `timeout-minutes`（待ち時間も数える）に達して cancel される（2026-12-05 の pals-webfront で実際に起きた）ので 2 にしています。job-started hook が `flock` のスロットを取るまで待ち、待っている間は 60 秒ごとにジョブのログへ書きます。
   2 時間待っても空かなければ、そのジョブを理由つきで失敗させます（`SLOT_WAIT_MAX_S`）。
 - ランナーの systemd service には `Restart=always`、`RestartSec=10`、`TasksMax=4096` を drop-in で付けています。
 - swap: OrbStack の VM が zram とディスク swap を持っているので、machine の中には追加しません。

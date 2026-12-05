@@ -134,7 +134,7 @@ case "$cmd" in
     cat <<EOF
 The owner runs this once on the CI host (it asks for the owner's macOS password; ci-mini never types it):
     ssh -t $HOST 'sudo ~/$RDIR/host/host-setup.sh'
-Then, as the owner on the CI host: orb stop && orb start   (applies the 10 GiB / 6 CPU limit), and continue with
+Then, as the owner on the CI host: orb stop && orb start   (applies the 8 GiB / 4 CPU limit), and continue with
     ci-mini create-machines
 EOF
     ;;
