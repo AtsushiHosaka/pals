@@ -1,0 +1,9 @@
+[Unit]
+Description=pals-ci daily cleanup (docker prune when no job runs, apt cache, journal, old action caches)
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=1h
+ExecStart=/opt/pals-ci/vm/cleanup.sh --daily

@@ -1,0 +1,36 @@
+# Defaults for the scripts in /opt/pals-ci/vm. Override in /etc/pals-ci/ci.conf (same KEY=value syntax).
+# provision.sh writes MAX_JOBS there from config/machines.conf.
+
+# Jobs that may run at the same time in this machine (job-started hook semaphore).
+MAX_JOBS=2
+# How long a job waits for a free slot before it fails with a clear message (seconds).
+SLOT_WAIT_MAX_S=7200
+# How often a waiting job prints that it is waiting (seconds).
+SLOT_WAIT_LOG_S=60
+
+# Disk pressure: any one of these starts the aggressive cleanup.
+# Inside an OrbStack machine `df /` shows the whole shared VM disk, so the host watchdog's flag
+# (/run/pals-ci/host-pressure, from the Mac's free space) is the main signal; the df rules are a backstop.
+MIN_FREE_GB=40
+MAX_USED_PCT=85
+DOCKER_MAX_GB=30
+
+# Normal docker prune keeps objects younger than this, so layer caches still help.
+DOCKER_KEEP_HOURS=24
+# Containers still running with no job in the machine are removed after this many hours.
+ORPHAN_CONTAINER_HOURS=12
+
+# Age limits for files that build up (days).
+TMP_MAX_DAYS=1
+PYTEST_MAX_DAYS=1
+DIAG_MAX_DAYS=7
+ACTIONS_MAX_DAYS=14
+
+# Health
+CLOCK_MAX_DRIFT_S=5
+# Without the host clock (in-machine timer) only api.github.com's Date header is available; it was seen 17 s off.
+CLOCK_MAX_DRIFT_GITHUB_S=60
+# The listener writes to its _diag log at least every ~50 minutes (token refresh); silence longer than this is a hang.
+LISTENER_STALE_S=7200
+# Do not restart the same unit more often than this (seconds).
+RESTART_MIN_INTERVAL_S=900

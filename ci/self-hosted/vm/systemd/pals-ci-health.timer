@@ -1,0 +1,9 @@
+[Unit]
+Description=pals-ci health check every 5 minutes (works without the host watchdog)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
