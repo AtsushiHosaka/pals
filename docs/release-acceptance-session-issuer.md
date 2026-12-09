@@ -84,3 +84,9 @@ seq43 の進行中のリリースには触れない。seq43 の手作業の書�
 ## 6. 検証の境界
 
 `python3 pals-scripts/tests/test_release_acceptance_session_issue.py` は、偽の SDK で拒否条件・秘密の非出力・パスワードの再設定・出力先の検査・`revoke`・`provision` を確かめ、生成したファイルを gate の鍵規則と受入ブラウザの `refreshDescriptor`（Node）に通す。これは実 Cognito・実 SSO・実ブラウザのリリース受入の証拠ではない。
+
+## 7. 本番での実測（2026-12-09 夜）
+
+- 本番プールのパスワード規則は 14 文字以上・大文字・小文字・数字・**記号**必須（Terraform の記述と異なる）。初回の `provision` は記号の無い乱数が拒否されて失敗した。乱数に記号を加え、作成途中のユーザー（FORCE_CHANGE_PASSWORD）を `provision` が完了できるようにした。
+- 本番の token の寿命は id 15 分・access 30 分・refresh 1 日。残り寿命の検査は 5 分以上にした。
+- 受入ユーザーは作成済み（CONFIRMED、DISABLED）。ただし**受入リクエストの見積り（`/v1/billing/token-quotes`）は token プランが必須**（`token_plan_required` 409）で、seq43 の凍結シナリオは `max_utilization_tokens` を必須とする。受入ユーザーには、プラン付与（`app.release.billing_test_entitlement grant`、運用者の DB 接続 `PALS_BILLING_OPERATOR_DATABASE_URL` が要る）が必要。

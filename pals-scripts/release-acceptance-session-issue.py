@@ -43,6 +43,7 @@ REGION = "ap-northeast-1"
 PROFILE = "pals-prod-member"
 SCHEMA = "pals.acceptance-session.v1"
 ORIGIN = "https://palschat.site"
+SYMBOLS = "!#$%&*+-=?@^_~"
 MIN_REMAINING_S = 300           # sanity only: production issues 15-minute id and 30-minute access tokens; the gate and capture rely on the refresh token (1 day)
 CODES = frozenset({
     "invalid_arguments", "aws_unavailable", "caller_account_mismatch", "client_response_invalid",
@@ -92,12 +93,13 @@ def validate(args):
 
 
 def new_password(rng=secrets):
-    """48 characters, lower+upper+digit guaranteed. Cognito's pool policy here needs lowercase and digits."""
-    alphabet = string.ascii_letters + string.digits
+    """48 characters with lower, upper, digit and symbol guaranteed. The production pool requires all four (min length 14);
+    its Terraform text says otherwise, so the pool's real policy is the contract."""
+    alphabet = string.ascii_letters + string.digits + SYMBOLS
     while True:
         value = "".join(rng.choice(alphabet) for _ in range(48))
         if (any(c.islower() for c in value) and any(c.isupper() for c in value)
-                and any(c.isdigit() for c in value)):
+                and any(c.isdigit() for c in value) and any(c in SYMBOLS for c in value)):
             return value
 
 
@@ -272,21 +274,25 @@ def revoke(args, aws, *, rng=secrets):
 def provision(args, aws, *, rng=secrets):
     verify_account(aws, args)
     verify_client(aws, args)
+    exists = False
     try:
-        aws.idp.admin_get_user(UserPoolId=args.user_pool_id, Username=args.username)
-        raise Refusal("user_exists")
+        existing = aws.idp.admin_get_user(UserPoolId=args.user_pool_id, Username=args.username)
+        # A user that was created but never finished (the password step was refused) has never logged in: finish it.
+        need(existing.get("UserStatus") == "FORCE_CHANGE_PASSWORD", "user_exists")
+        exists = True
     except Refusal:
         raise
     except Exception as error:  # noqa: BLE001
         need(type(error).__name__ == "UserNotFoundException", "aws_unavailable")
-    plan = ["admin_create_user(MessageAction=SUPPRESS,email_verified=true)", "admin_set_user_password(random,permanent)",
-            "admin_disable_user"]
+    plan = ([] if exists else ["admin_create_user(MessageAction=SUPPRESS,email_verified=true)"]) + [
+        "admin_set_user_password(random,permanent)", "admin_disable_user"]
     if not args.apply:
         return {"status": "dry_run", "would_run": plan}
     try:
-        aws.idp.admin_create_user(UserPoolId=args.user_pool_id, Username=args.username, MessageAction="SUPPRESS",
-                                  UserAttributes=[{"Name": "email", "Value": args.username},
-                                                  {"Name": "email_verified", "Value": "true"}])
+        if not exists:
+            aws.idp.admin_create_user(UserPoolId=args.user_pool_id, Username=args.username, MessageAction="SUPPRESS",
+                                      UserAttributes=[{"Name": "email", "Value": args.username},
+                                                      {"Name": "email_verified", "Value": "true"}])
         set_password(aws, args, new_password(rng))
         aws.idp.admin_disable_user(UserPoolId=args.user_pool_id, Username=args.username)
     except Exception:  # noqa: BLE001

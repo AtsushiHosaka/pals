@@ -244,6 +244,13 @@ class IssuerTests(unittest.TestCase):
         self.assertIn({"Name": "email_verified", "Value": "true"}, idp.created["UserAttributes"])
         self.assertEqual(self.run_cli("provision", Aws(Idp()), ["--apply"])[1].count("user_exists"), 1)
 
+    def test_provision_finishes_a_user_whose_password_step_was_refused(self):
+        idp = Idp()
+        idp.user["UserStatus"] = "FORCE_CHANGE_PASSWORD"
+        status, printed = self.run_cli("provision", Aws(idp), ["--apply"])
+        self.assertEqual((status, idp.calls[1:]), (0, ["set_password", "disable"]))
+        self.assertTrue(any(c in I.SYMBOLS for c in idp.passwords[0]))
+
     def test_bad_arguments_and_unexpected_errors_are_fixed_codes(self):
         out = io.StringIO()
         self.assertEqual(I.main(["issue", "--account-id", "1"], out, aws_factory=lambda: Aws()), 2)
@@ -258,7 +265,7 @@ class IssuerTests(unittest.TestCase):
     def test_password_shape(self):
         for _ in range(50):
             p = I.new_password()
-            self.assertTrue(len(p) == 48 and any(c.islower() for c in p) and any(c.isupper() for c in p) and any(c.isdigit() for c in p))
+            self.assertTrue(len(p) == 48 and any(c.islower() for c in p) and any(c.isupper() for c in p) and any(c.isdigit() for c in p) and any(c in I.SYMBOLS for c in p))
 
 
 if __name__ == "__main__":
