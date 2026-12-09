@@ -90,3 +90,9 @@ seq43 の進行中のリリースには触れない。seq43 の手作業の書�
 - 本番プールのパスワード規則は 14 文字以上・大文字・小文字・数字・**記号**必須（Terraform の記述と異なる）。初回の `provision` は記号の無い乱数が拒否されて失敗した。乱数に記号を加え、作成途中のユーザー（FORCE_CHANGE_PASSWORD）を `provision` が完了できるようにした。
 - 本番の token の寿命は id 15 分・access 30 分・refresh 1 日。残り寿命の検査は 5 分以上にした。
 - 受入ユーザーは作成済み（CONFIRMED、DISABLED）。ただし**受入リクエストの見積り（`/v1/billing/token-quotes`）は token プランが必須**（`token_plan_required` 409）で、seq43 の凍結シナリオは `max_utilization_tokens` を必須とする。受入ユーザーには、プラン付与（`app.release.billing_test_entitlement grant`、運用者の DB 接続 `PALS_BILLING_OPERATOR_DATABASE_URL` が要る）が必要。
+
+### seq43 の結果と seq44 の前提
+
+- seq43 は、プラン付与に必要な本番 DB の運用接続が無く、リリース中に台帳外の SSM を本番へ送ると owner 解放を止めるため、**従来の手作業の書き出し**で進める（司令塔の判断）。受入ユーザー（DISABLED）は残す。
+- **`check` と `issue` は実行していない。** 実 Cognito での発行（USER_PASSWORD_AUTH のログイン、再設定、`AdminSetUserPassword` が既存 refresh を失効させるか、gate の refresh proof、受入ブラウザの seed）は**未検証（NOT VERIFIED）**。テストは偽 SDK のみ。
+- **seq44 の前提**: リリース owner を持たない時間帯に、承認済みの運用手順で、(1) 受入ユーザーへプラン付与（`billing_test_entitlement grant` と運用者用 DB 接続）、(2) `check`、(3) 確認用の `issue`（別の場所へ出し、1/1/1 と gate の規則を確認して削除）、(4) `revoke` までを済ませておく。リリース当日は `issue` と `revoke` だけにする。
