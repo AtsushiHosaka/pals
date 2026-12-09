@@ -43,7 +43,7 @@ REGION = "ap-northeast-1"
 PROFILE = "pals-prod-member"
 SCHEMA = "pals.acceptance-session.v1"
 ORIGIN = "https://palschat.site"
-MIN_REMAINING_S = 1800          # the access token must outlive the gate/capture chain by a wide margin
+MIN_REMAINING_S = 300           # sanity only: production issues 15-minute id and 30-minute access tokens; the gate and capture rely on the refresh token (1 day)
 CODES = frozenset({
     "invalid_arguments", "aws_unavailable", "caller_account_mismatch", "client_response_invalid",
     "client_identity_mismatch", "client_secret_present", "refresh_rotation_not_disabled",

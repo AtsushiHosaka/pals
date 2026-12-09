@@ -10,7 +10,7 @@
 | `session` 段 | 自分の通常ファイル、symlink 不可、**mtime が 600 秒以内**、https origin、非空、1 MiB 以下。移動して 0600 で置く。S 用と A 用で 2 回 | `release_run_freeze.py:73-100` |
 | gate | refresh token が**ちょうど 1 個**。app client が rotation 無し・secret 無しで、その refresh token で `REFRESH_TOKEN_AUTH` を実際に 1 回通す（証拠は 900 秒以内）。Google ログインの `pals:cognito:oauth_tokens` 経路は refresh token が無く止まる | `release_gate_collect.py:213-246` |
 | 受入ブラウザ | 同じファイルで context を seed。claims（iss・sub・client_id・token_use）が一致する access token を使い、context ごとに refresh は 1 回だけ。新しい session は書き戻さない | `release-post-request-browser.cjs` |
-| app client | 公開 client（secret 無し）。`ALLOW_USER_PASSWORD_AUTH`、`ALLOW_USER_SRP_AUTH`、`ALLOW_REFRESH_TOKEN_AUTH`。refresh 1 日、access 1 時間。MFA 無効 | `pals-infra/terraform/main.tf:128-157` |
+| app client | 公開 client（secret 無し）。`ALLOW_USER_PASSWORD_AUTH`、`ALLOW_USER_SRP_AUTH`、`ALLOW_REFRESH_TOKEN_AUTH`。refresh 1 日、access 30 分、id 15 分（実測。Terraform の記述は 1 時間）。MFA 無効 | `pals-infra/terraform/main.tf:128-157` |
 | 課金・制限 | API は初回の token から利用者を自動で作る。無料は生涯 3 回、1 時間 10 件。Pro は 1 時間 60 件。token プランは見積り必須 | `billing_postgres.py`、`proof_requests.py:65-66` |
 
 つまり必要なのは「Cognito が正式に発行した、メールとパスワードログイン相当の token 組」だけで、ブラウザやオーナーが必須なのではない。
@@ -32,7 +32,7 @@ A を選ぶ理由: 既存の gate・受入ブラウザ・`session` 段が要求�
 発行スクリプト: [`pals-scripts/release-acceptance-session-issue.py`](../pals-scripts/release-acceptance-session-issue.py)。出力は固定コードの 1 行 JSON だけで、token・パスワード・claims の値は出さない。
 
 - `check`: 読み取りのみ。STS の account 一致、app client の policy（secret 無し・rotation 無し・`ALLOW_USER_PASSWORD_AUTH`・`ALLOW_REFRESH_TOKEN_AUTH`）、ユーザー状態（CONFIRMED・MFA 無し・グループ無し・メール一致）を確かめる。
-- `issue --out <絶対パス>`: 上記の検査後、ユーザーを enable、乱数（48 文字）を恒久パスワードに設定、公開 client で 1 回ログイン、**ログインの成否にかかわらず**別の乱数へ再設定（失敗したら fail-closed でファイルを書かない）、token の claims（iss・aud・client_id・sub・グループ無し・残り 30 分以上）を確かめてから、0700 の自分のディレクトリへ 0600 で作成（既存ファイルは拒否）。
+- `issue --out <絶対パス>`: 上記の検査後、ユーザーを enable、乱数（48 文字）を恒久パスワードに設定、公開 client で 1 回ログイン、**ログインの成否にかかわらず**別の乱数へ再設定（失敗したら fail-closed でファイルを書かない）、token の claims（iss・aud・client_id・sub・グループ無し・残り 5 分以上（本番の id token は 15 分、access token は 30 分、refresh は 1 日。gate と受入は refresh に頼る））を確かめてから、0700 の自分のディレクトリへ 0600 で作成（既存ファイルは拒否）。
 - `revoke`: global sign-out、乱数への再設定、DISABLE。途中で 1 つ失敗しても残りを続け、失敗があれば `revoke_incomplete`。
 - `provision`: 受入ユーザーの 1 回限りの作成（`MessageAction=SUPPRESS`、`email_verified=true`、乱数パスワード、作成直後に DISABLE）。既定は dry run、`--apply` で実行。
 
