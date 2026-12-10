@@ -96,6 +96,12 @@ Infraの `57b10d5` はMac miniの回帰4件と必須チェックを通過した�
 
 Infraの `8a846791` のMac mini CIは、実行の作成から完了まで9分41秒だった。主検証ジョブの中では、プラン生成と配備の契約を確かめるステップに3分46秒かかった。本番の停止時間はまだ測定していない。[Mac miniのCI](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48649579986)
 
+Mac miniの `b11bec44` では、同じ定義をプランの各行で読み直す処理を除き、該当ステップが217秒になった。変更後のCI全体は11分33秒だった。主検証ジョブは実行作成の120秒後に始まり、変更前の17秒より待った。本番の配備時間は、CI実行の所要時間と別に測る。[変更後のMac mini CI](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48654102512)
+
+事前発行の修正では、事前計画に最終計画専用の項目がない場合にも、計画のハッシュと両ホストの署名を照合できるようにした。修正版を反映し、本番の発行ロールに設定した固定参照1件をAWSから読み戻した。公開済みの版を再利用する変更も配備管理に取り込んだ。Mac miniでタイマーの配置と発行自体を試す作業が残る。[修正 #15](https://github.com/AtsushiHosaka/pals-release-ops/pull/15) [再利用 #17](https://github.com/AtsushiHosaka/pals-release-ops/pull/17)
+
+任意のシェル実行に依存していたホスト観測に、固定の読み取り専用SSM文書と観測Lambdaの第3版を追加した。AWSの管理用セッションで、第3版から本番のcontrolとcomputeがともに読み取れることを確認した。配備専用ロールからの呼び出しは、関連するCIと権限の照合後に試す。[固定観測の候補CI](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48656523049)
+
 ## seq44の変更候補
 
 稼働中のAPIを起点に、レビュー済みの接続プール変更だけを3ファイルに取り込んだ。緊急時は `PALS_DB_POOL_ENABLED=false` で従来の接続方式へ戻せる。Mac miniの必須API回帰は候補コミット `bb2c682` で3分11秒、変更前の基準コミット `e521733` で3分17秒。どちらもジョブの開始から終了までの時間で、キュー待ちや本番での配備時間は含まない。[候補PR](https://github.com/AtsushiHosaka/pals-api/pull/171) [候補CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526893395) [基準CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526566137)
