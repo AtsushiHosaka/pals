@@ -69,13 +69,15 @@ class Idp:
         self.calls.append("disable")
         if "disable" in self.fail:
             raise RuntimeError("x")
+        self.user["Enabled"] = False
 
     def admin_set_user_password(self, **kw):
         assert kw["Permanent"] is True
         self.calls.append("set_password")
         self.passwords.append(kw["Password"])
-        if "rotate" in self.fail and len(self.passwords) > 1:
+        if "set_password" in self.fail or ("rotate" in self.fail and len(self.passwords) > 1):
             raise RuntimeError("x")
+        self.user["UserStatus"] = "CONFIRMED"
 
     def admin_user_global_sign_out(self, **kw):
         self.calls.append("sign_out")
@@ -83,6 +85,9 @@ class Idp:
     def admin_create_user(self, **kw):
         self.calls.append("create")
         self.created = kw
+        attributes = [*kw["UserAttributes"], {"Name": "sub", "Value": SUB}]
+        self.user = {"UserStatus": "FORCE_CHANGE_PASSWORD", "Enabled": True, "UserAttributes": attributes}
+        return {"User": {"Attributes": attributes}}
 
 
 class Public:
@@ -317,17 +322,35 @@ for (const refresh_policy of [legacy, workload]) {
         status, printed = self.run_cli("provision", Aws(idp))
         self.assertEqual((status, json.loads(printed)["status"], idp.calls), (0, "dry_run", ["get"]))
         status, printed = self.run_cli("provision", Aws(idp), ["--apply"])
-        self.assertEqual((status, idp.calls[2:]), (0, ["create", "set_password", "disable"]))
+        self.assertEqual((status, idp.calls[2:]), (0, ["create", "set_password", "disable", "get"]))
+        self.assertEqual(json.loads(printed), {"status": "provisioned", "enabled": False, "subject": SUB})
         self.assertEqual(idp.created["MessageAction"], "SUPPRESS")
+        self.assertNotEqual(idp.created["TemporaryPassword"], idp.passwords[0])
         self.assertIn({"Name": "email_verified", "Value": "true"}, idp.created["UserAttributes"])
+        self.assertNotIn(idp.created["TemporaryPassword"], printed)
         self.assertEqual(self.run_cli("provision", Aws(Idp()), ["--apply"])[1].count("user_exists"), 1)
 
-    def test_provision_finishes_a_user_whose_password_step_was_refused(self):
+    def test_provision_leaves_an_existing_unconfirmed_user_untouched(self):
         idp = Idp()
         idp.user["UserStatus"] = "FORCE_CHANGE_PASSWORD"
         status, printed = self.run_cli("provision", Aws(idp), ["--apply"])
-        self.assertEqual((status, idp.calls[1:]), (0, ["set_password", "disable"]))
-        self.assertTrue(any(c in I.SYMBOLS for c in idp.passwords[0]))
+        self.assertEqual((status, json.loads(printed)["code"], idp.calls), (2, "user_exists", ["get"]))
+
+    def test_provision_disables_its_new_subject_even_if_setting_the_password_fails(self):
+        idp = Idp()
+        idp.user = None
+        idp.fail = {"set_password"}
+        status, printed = self.run_cli("provision", Aws(idp), ["--apply"])
+        self.assertEqual((status, json.loads(printed)["code"]), (2, "provision_failed"))
+        self.assertEqual(idp.calls[-2:], ["disable", "get"])
+        self.assertIs(idp.user["Enabled"], False)
+
+    def test_provision_surfaces_unverified_cleanup(self):
+        idp = Idp()
+        idp.user = None
+        idp.fail = {"disable"}
+        status, printed = self.run_cli("provision", Aws(idp), ["--apply"])
+        self.assertEqual((status, json.loads(printed)["code"]), (2, "provision_cleanup_unverified"))
 
     def test_bad_arguments_and_unexpected_errors_are_fixed_codes(self):
         out = io.StringIO()
