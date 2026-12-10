@@ -362,3 +362,6 @@
 | 2026-12-10 | 署名権限の分離を含む候補をMac miniで検査 | 回帰は3/4件。署名ゲートの比較対象が古く停止 | [署名ゲートの検査](entries/2026-12-10-infra-signer-fingerprint-regression.md) |
 | 2026-12-10 | 署名前の固定読み取りと準備・署名ロールを本番で確認 | 2/2台の読み取り、29/29項目のIAM評価が一致 | [署名前の初回設定](entries/2026-12-10-presign-workloads-live.md) |
 | 2026-12-10 | 署名ゲートの比較対象を修正してMac mini CIを再実行 | 回帰4/4件。差分判定開始から必須チェック完了674秒 | [再実行](entries/2026-12-10-infra-signer-fingerprint-regression.md) |
+| 2026-12-10 | 計画テストを並列化してMac miniで実行 | 319秒から269秒。候補間にほかの変更あり | [計画工程の比較](entries/2026-12-10-alpha-anchor-and-ci-timing.md) |
+| 2026-12-10 | 後続候補のMac mini回帰 | 計画工程の途中でGitHubとの通信が切断。原因は未確認 | [切断の記録](entries/2026-12-10-alpha-anchor-and-ci-timing.md) |
+| 2026-12-10 | 本番イメージと配備専用VMの前任資料を照合 | レジストリ4/4件、VM上のハッシュ10/10件。配備ユーザーの書き込みは不可 | [前任の照合](entries/2026-12-10-alpha-anchor-and-ci-timing.md) |
