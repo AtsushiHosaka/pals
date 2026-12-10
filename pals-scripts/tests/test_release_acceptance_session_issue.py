@@ -441,12 +441,16 @@ class BrokerTests(unittest.TestCase):
         store = self.use_lease()
         self.assertEqual(self.run_handler(self.event("check"))["status"], "ready")
         self.assertEqual(store.mock_calls, [])
+        ordered = Mock()
         with patch.object(I, "user_state", wraps=I.user_state) as state:
-            store.put_item.side_effect = lambda **kw: state.assert_not_called()
-            store.delete_item.side_effect = lambda **kw: state.assert_called_once()
+            ordered.attach_mock(store.put_item, "acquire")
+            ordered.attach_mock(state, "subject_read")
+            ordered.attach_mock(self.handler_aws.idp.admin_disable_user, "disable")
+            ordered.attach_mock(store.delete_item, "release")
             result = I.broker_handler(self.event("revoke"), self.context, environ=self.environs,
                                       aws_factory=self.handler_factory, clock=lambda: 1234)
         self.assertEqual(result, {"status": "revoked"})
+        self.assertEqual([call[0] for call in ordered.mock_calls], ["acquire", "subject_read", "disable", "release"])
         condition = store.put_item.call_args.kwargs
         self.assertEqual(condition["ConditionExpression"], "attribute_not_exists(lock_id) OR expires_at <= :now")
         self.assertEqual(condition["Item"], {"lock_id": {"S": I.LEASE_ID}, "owner": {"S": self.context.aws_request_id},
