@@ -643,6 +643,18 @@ class WireTests(Base):
             self.transport(contract=self.contract(auth_origin="https://auth.example.test")).create_chat()
         self.assertEqual(self.api.seen, [])
 
+    def test_workload_post_request_uses_acceptance_authority_before_api(self):
+        value = self.contract(auth_origin="https://cognito-idp.ap-northeast-1.amazonaws.com")
+        caller = "arn:aws:sts::123456789012:assumed-role/AcceptanceObserver/release-runner"
+        for binding in value["runtime"].values():
+            binding["ssm"].update(profile="pals-acceptance-workload", expected_caller_arn=caller)
+        gate.validate_contract(value)
+        transport = self.transport(contract=value)
+        self.assertEqual(transport._init["refresh_policy"], gate.browser_refresh_policy(value))
+        with self.assertRaisesRegex(post.Refusal, r"^refresh_session_invalid$"):
+            self.run_once(transport)
+        self.assertEqual(self.api.seen, [])
+
     def test_definitive_4xx_rejection_reports_only_a_bounded_code_and_creates_nothing(self):
         self.api.create_mode = "422"
         with self.assertRaises(post.Refusal) as caught:

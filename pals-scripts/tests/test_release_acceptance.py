@@ -153,6 +153,50 @@ class SSMTransportContracts(unittest.TestCase):
         with self.assertRaisesRegex(gate.Refusal, "ssm_manifest_account_differs"):
             gate.ssm_observe(self.binding(), account_id="000000000002")
 
+    def test_workload_requires_exact_caller_and_consistent_production_ssm_roles(self):
+        account = "000000000001"
+        caller = f"arn:aws:sts::{account}:assumed-role/AcceptanceObserver/release-runner"
+        value = contract()
+        value.update(phase="post_deployment", target="production",
+                     auth_origin="https://cognito-idp.ap-northeast-1.amazonaws.com")
+        for role in gate.ROLES:
+            value["runtime"][role] = self.binding()
+            value["runtime"][role]["ssm"].update(profile="pals-acceptance-workload", expected_caller_arn=caller)
+        gate.validate_contract(value)
+        self.assertEqual(gate.browser_refresh_policy(value)["profile"], "pals-acceptance-workload")
+        self.assertEqual(gate.browser_refresh_policy(value)["expected_caller_arn"], caller)
+        for profile, arn in (("--option", caller), ("a" * 65, caller), ("pals-acceptance-workload", None),
+                             ("pals-acceptance-workload", caller.replace(account, "000000000002"))):
+            with self.subTest(profile=profile, arn=arn):
+                invalid = copy.deepcopy(value)
+                invalid["runtime"]["api"]["ssm"].update(profile=profile, expected_caller_arn=arn)
+                with self.assertRaisesRegex(gate.Refusal, "ssm_target_invalid"):
+                    gate.validate_contract(invalid)
+        inconsistent = copy.deepcopy(value)
+        inconsistent["runtime"]["api"]["ssm"]["expected_caller_arn"] = caller + "-other"
+        with self.assertRaisesRegex(gate.Refusal, "refresh_remote_identity_inconsistent"):
+            gate.validate_contract(inconsistent)
+        inconsistent["runtime"]["api"] = contract()["runtime"]["api"]
+        with self.assertRaisesRegex(gate.Refusal, "refresh_remote_identity_inconsistent"):
+            gate.validate_contract(inconsistent)
+        with self.assertRaisesRegex(gate.Refusal, "workload_requires_production_ssm"):
+            gate.validate_contract({**value, "target": "staging"})
+        with self.assertRaisesRegex(gate.Refusal, "workload_requires_cognito_guard"):
+            gate.validate_contract({**value, "auth_origin": None})
+
+        binding = value["runtime"]["api"]
+        for actual_arn in (None, caller + "-other", caller.replace("AcceptanceObserver", "OtherRole")):
+            with self.subTest(actual_arn=actual_arn), patch.object(
+                gate, "aws_read", return_value={"Account": account, "Arn": actual_arn},
+            ) as aws:
+                with self.assertRaisesRegex(gate.Refusal, "ssm_caller_arn_differs"):
+                    gate.ssm_observe(binding, account_id=account)
+                aws.assert_called_once_with(binding, ["sts", "get-caller-identity"])
+        with patch.object(gate, "aws_read", side_effect=[{"Account": account, "Arn": caller}, {}]) as aws:
+            with self.assertRaisesRegex(gate.Refusal, "ssm_command_identity_invalid"):
+                gate.ssm_observe(binding, account_id=account)
+            self.assertEqual(aws.call_args.args[1][:2], ["ssm", "send-command"])
+
     def test_remote_sanitizer_never_returns_secrets_full_env_config_or_errors(self):
         container, image = self.metadata()
         observed = gate.sanitize_runtime(container, image)
@@ -233,6 +277,55 @@ class SignatureAndFailClosedTests(unittest.TestCase):
         with self.assertRaisesRegex(gate.Refusal, "independent_signing_key_changed"): gate.verify_manifest(bad)
         Path(self.contract["manifest"]["signature_path"]).write_bytes(b"invalid-signature")
         with self.assertRaisesRegex(gate.Refusal, "required_command_failed"): gate.verify_manifest(self.contract)
+
+    def test_production_precheck_reobserves_signed_runtime_without_acceptance_journal(self):
+        self.contract.update(phase="post_deployment", target="production")
+        self.contract["request"].update(id=None, chat_id=None)
+        raw = gate.encoded(self.contract)
+        path = write_private(self.root / "contract.json", raw)
+        contract_sha256 = gate.digest(raw)
+        candidate_sha256 = self.contract["manifest"]["sha256"]
+        with patch.object(gate, "inspect_runtime", return_value={}) as runtime, patch.object(
+            gate, "browser_capture",
+        ) as browser:
+            self.assertEqual(gate.precheck(path, contract_sha256, candidate_sha256), {
+                "schema_version": gate.SCHEMA, "state": "runtime_verified",
+                "contract_sha256": contract_sha256, "manifest_sha256": candidate_sha256,
+            })
+            runtime.assert_called_once()
+            self.assertEqual(runtime.call_args.args[0], self.contract)
+            browser.assert_not_called()
+        self.assertFalse(list(self.root.rglob("*.jsonl")))
+        with patch.object(gate, "inspect_runtime") as runtime:
+            for wrong_contract, wrong_candidate, code in (
+                ("0" * 64, candidate_sha256, "acceptance_contract_changed"),
+                (contract_sha256, "0" * 64, "candidate_manifest_changed"),
+            ):
+                with self.assertRaisesRegex(gate.Refusal, code):
+                    gate.precheck(path, wrong_contract, wrong_candidate)
+            staging = gate.encoded({**self.contract, "target": "staging"})
+            write_private(path, staging)
+            with self.assertRaisesRegex(gate.Refusal, "precheck_requires_post_deployment_production"):
+                gate.precheck(path, gate.digest(staging), candidate_sha256)
+            write_private(path, raw)
+            Path(self.contract["manifest"]["signature_path"]).write_bytes(b"invalid-signature")
+            with self.assertRaisesRegex(gate.Refusal, "required_command_failed"):
+                gate.precheck(path, contract_sha256, candidate_sha256)
+            runtime.assert_not_called()
+
+    def test_production_precheck_cli_missing_runtime_blocks_without_state_creation(self):
+        self.contract.update(phase="post_deployment", target="production")
+        raw = gate.encoded(self.contract)
+        path = write_private(self.root / "contract.json", raw)
+        result = subprocess.run([sys.executable, str(SCRIPT), "precheck", "--contract", str(path),
+                                 "--contract-sha256", gate.digest(raw), "--candidate-sha256",
+                                 self.contract["manifest"]["sha256"]], capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout)["state"], "blocked")
+        wrong_sha = subprocess.run([*result.args[:-1], "0" * 64], capture_output=True, timeout=10)
+        self.assertEqual(wrong_sha.returncode, 1)
+        self.assertEqual(json.loads(wrong_sha.stdout)["code"], "candidate_manifest_changed")
+        self.assertFalse(list(self.root.rglob("*.jsonl")))
 
     def test_missing_live_dependencies_fail_and_journal_blocks_prior_green(self):
         config = write_private(self.root / "contract.json", gate.encoded(self.contract))

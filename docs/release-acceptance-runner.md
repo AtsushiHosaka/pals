@@ -40,12 +40,18 @@ The private contract has exactly these fields:
 
 SSM-only hosts use `ssm: {profile: "pals-prod-member", region: "ap-northeast-1", account_id: "<exact 12 digits>", instance_id: "<exact instance>"}` instead of Docker context fields. The runner verifies the actual STS account against both contract and signed manifest. It sends only the reviewed fixed read-only observer through `AWS-RunShellScript` and consumes its exact successful invocation/instance result. Full Docker configuration/environment is processed **only on the observed host**; SSM output contains fixed metadata and hashes, never credentials, arbitrary labels, raw environment, or error/traceback contents. Web asset observations return hashes only. This transport changes no service, port, IAM role, queue message, or application data; SSM command history is an ordinary operational side effect. Actual AWS permission/delivery remains unverified until the real authorized observation succeeds.
 
+For automated production acceptance, set the reviewed named workload profile and add `expected_caller_arn` to every SSM binding. Use the full `arn:aws:sts::<account>:assumed-role/<role>/<session>` including the fixed session name, with the same profile, region, account and caller ARN across all six roles. Set `auth_origin` to `https://cognito-idp.ap-northeast-1.amazonaws.com`. SSM observation and the Cognito guard check the exact AWS caller before using their service APIs. The browser passes only the public profile/ARN descriptor to the guard. Configure the reviewed profile under the runner's home directory. Review the effective permissions separately; the fixed SSM request sent by this runner does not restrict which scripts the IAM role can run.
+
 The private session format is `{"schema_version":"pals.acceptance-session.v1","origin":"<web_origin>","session_storage":{"<existing-app-key>":"<value>"}}`. Provision it through the approved test login, never by requesting a password/token in chat or extracting credentials through an unrelated browser-control tool. Credentials stay in that file and browser memory.
 
 2026-11-14のオーナー承認によるseq30限定の例外として、主担当が現在ログイン済みのChromeで、独立レビュー済みのスクリプトを実行してローカルJSONを書き出してよい。対象は`https://palschat.site`のセッションだけとし、直ちに0700の専用ディレクトリへ移し、JSONファイルの権限を0600にして元のダウンロードを削除する。認証情報をチャット・ログへ出さず、更新トークンやIdPへの呼び出しは使用しない。他のサイト・アカウントやseq31以降への包括承認ではない。判断の記録は[pals#386](https://github.com/AtsushiHosaka/pals/issues/386#issuecomment-6870774340)にある。
 
 ```sh
 python3 pals-scripts/release-acceptance.py fingerprint
+python3 pals-scripts/release-acceptance.py precheck \
+  --contract /absolute/private/contract.json \
+  --contract-sha256 "$frozen_contract_sha256" \
+  --candidate-sha256 "$signed_manifest_sha256"
 python3 pals-scripts/release-acceptance.py run \
   --contract /absolute/private/contract.json \
   --session /absolute/private/session.json \
@@ -53,6 +59,8 @@ python3 pals-scripts/release-acceptance.py run \
 ```
 
 For post-deployment capture, a separately authorized test submission may create the request **after** activation. Supply its actual IDs using `--request-id <uuid> --chat-id <uuid>`; the frozen scenario's model/language/conclusion remains unchanged. Both overrides are required together and are rejected for pre-release. The journal records an effective-contract hash binding those IDs; `status` must receive the same overrides. This avoids pre-freezing fictitious future IDs and prevents a different request from reusing an accepted result. The capture itself never creates that request.
+
+When invoking submission and observation separately from cutover, run `precheck` after confirming cutover and before the test submission. It freshly verifies the signed candidate and six runtime roles against the exact production contract, returning `runtime_verified` with both hashes. Supply the same frozen contract and candidate hashes to `release-post-request.py`. Reuse the native cycle ID and protected post-request journal when resuming. Then supply the returned request and chat IDs to `run`. The precheck creates no acceptance journal record. A successful `run` records `accepted` after observing the completed, persisted and rendered proof and its history after reload.
 
 The API must return server-owned `X-PALS-Release-Manifest-SHA256` on the observed GETs, matching the contract's manifest. Web must expose `[data-proof-request-id="<id>"] [data-proof-answer]` around only the actual answer body. Old images lacking these bindings cannot qualify and need the corresponding API/Web changes.
 

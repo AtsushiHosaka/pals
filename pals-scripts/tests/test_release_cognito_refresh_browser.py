@@ -112,6 +112,21 @@ try {
     'const d=JSON.parse(b);if(Object.keys(d).sort().join(",")!=="account_id,client_id,region,user_pool_id")process.exit(2);'+
     'process.stdout.write(\'{"allowed":true}\');});');
   helper.checkRefreshPolicy(init,descriptor);
+
+  const profile='pals-acceptance-workload';
+  const caller='arn:aws:sts::123456789012:assumed-role/AcceptanceObserver/release-runner';
+  init.refresh_policy.profile=profile;
+  assert.throws(()=>helper.refreshDescriptor(init,session),error=>error.message==='refresh_authority_invalid');
+  init.refresh_policy.expected_caller_arn=caller;
+  const workload=helper.refreshDescriptor(init,session);
+  assert.deepEqual(workload.public,{...descriptor.public,profile,expected_caller_arn:caller});
+  process.env.AWS_SESSION_TOKEN='fixture-only';
+  fs.writeFileSync(guard,'let b="";process.stdin.on("data",x=>b+=x);process.stdin.on("end",()=>{'+
+    'const d=JSON.parse(b);if(Object.keys(d).sort().join(",")!=='+
+    '"account_id,client_id,expected_caller_arn,profile,region,user_pool_id"||'+
+    'd.profile!=='+JSON.stringify(profile)+'||d.expected_caller_arn!=='+JSON.stringify(caller)+
+    '||process.env.AWS_SESSION_TOKEN)process.exit(2);process.stdout.write(\'{"allowed":true}\');});');
+  helper.checkRefreshPolicy(init,workload);
 } finally {fs.rmSync(temp,{recursive:true,force:true});}
 ''')
 
