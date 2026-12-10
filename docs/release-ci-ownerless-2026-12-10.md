@@ -64,6 +64,10 @@ Mac miniのホスト試験で、配備コントローラーのコードまでホ
 
 次の候補 `00beba4` では、親リポジトリの固定コミットを更新した際に検査側の比較値が古いままで、Mac miniの必須CIが失敗した。取得と照合が同じ固定値を参照するよう修正した。回帰ジョブの失敗までの時間は8分42秒だった。[失敗ログ](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48546066586/job/149150749394)
 
+参照を修正した `9c2f0d1` は、Mac miniで回帰ジョブ4件と必須チェックを通過した。差分判定の開始から必須チェックの完了までは10分3秒で、そのうち計画テストは5分21秒だった。以前の候補とはテスト範囲も異なるため、CI全体が短くなったとはまだ判断できない。[成功ログ](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48548769172)
+
+署名ロールの分離を含む次の候補 `8e8dd8e` では、署名ゲートが新しい署名アダプターをハッシュに含める一方、検査側の比較対象にそのファイルがなく停止した。比較対象に同じファイルを加え、署名ゲートのローカル回帰15件が通った。[失敗ログ](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48550707077/job/149166777920)
+
 ## seq44の変更候補
 
 稼働中のAPIを起点に、レビュー済みの接続プール変更だけを3ファイルに取り込んだ。緊急時は `PALS_DB_POOL_ENABLED=false` で従来の接続方式へ戻せる。Mac miniの必須API回帰は候補コミット `bb2c682` で3分11秒、変更前の基準コミット `e521733` で3分17秒。どちらもジョブの開始から終了までの時間で、キュー待ちや本番での配備時間は含まない。[候補PR](https://github.com/AtsushiHosaka/pals-api/pull/171) [候補CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526893395) [基準CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526566137)

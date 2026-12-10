@@ -358,3 +358,5 @@
 | 2026-12-10 | 試験用Gitを個別にコピーして回帰を比較 | 同じ173件を各3回。中央値53.81秒から32.83秒 | [試験用Gitの比較](entries/2026-12-10-infra-git-fixture-seed.md) |
 | 2026-12-10 | 発行済みの固定関数で2台の稼働情報を読む | 2/2件。APIは8.77秒、証明ワーカーは8.22秒 | [読み取り専用関数](entries/2026-12-10-prod-runtime-observer-lambda.md) |
 | 2026-12-10 | 親の固定コミットを更新した候補のMac mini CI | 回帰ジョブは3/4件。古い比較値で停止 | [固定コミットの検査](entries/2026-12-10-infra-parent-pin-regression.md) |
+| 2026-12-10 | 親の固定コミットの参照をまとめて再確認 | Mac miniの回帰は4/4件。CI全体603秒、計画テスト321秒 | [修正後のCI](entries/2026-12-10-infra-parent-pin-fixed.md) |
+| 2026-12-10 | 署名権限の分離を含む候補をMac miniで検査 | 回帰は3/4件。署名ゲートの比較対象が古く停止 | [署名ゲートの検査](entries/2026-12-10-infra-signer-fingerprint-regression.md) |
