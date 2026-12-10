@@ -20,6 +20,8 @@ CI専用のPR #507をマージし、Infraの `main` に、GitHub Actions発行�
 
 Mac miniのSTS検証専用ランナーで、GitHub OIDCから有効期間7,200秒のAWS資格を取得した。最初のGitHubトークンが失効した後、異なるトークンと異なるSTSセッションでも同じロールだと確認した。ジョブの開始から終了までは5分12秒で、最初のトークンの失効待ちを含む。検証ロールのシミュレーションではSSM操作、IAMポリシー変更、Aurora変更、Cognitoのパスワード変更が明示拒否だった。[実行ログ](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48517849429/job/149052511076) [承認範囲](https://github.com/AtsushiHosaka/pals/issues/602)
 
+このSTS検証は、稼働中のPALSとは別のAWSアカウントで実施した。本番用ロールでの資格取得と更新は、本番側の設定後に別途検証する。
+
 初回の構築ではAWS CLIをランナーのユーザーが実行できず、1回止まった。権限を直した後も、GitHubが実行ごとに異なる認証の配信先を返し、固定したホスト名の検査で2回止まった。署名の検証と用途の照合を保ち、GitHubの配信用ホストを照合するよう改めた。[初期試行](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48516229169) [配信先の診断](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48517464490)
 
 ## 過去の停止を延ばした箇所
