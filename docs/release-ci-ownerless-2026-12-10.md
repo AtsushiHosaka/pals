@@ -108,6 +108,10 @@ Mac miniの配備用VMを7秒のジョブで診断した。管理者権限や固
 
 署名前の承認を1つにまとめる処理と、署名後に最初の計画を生成する処理を配備管理へ取り込んだ。組み立て・署名・カタログ署名・最終照合で承認形式を揃える修正を別のPRに出した。呼び出し元の参照は、配備用VMと権限の準備後に切り替える。[承認の共通化](https://github.com/AtsushiHosaka/pals-release-ops/pull/16) [固定参照の修正](https://github.com/AtsushiHosaka/pals-release-ops/pull/19)
 
+承認済みの4イメージを署名前に配備用VMへ取得する処理を実装した。署名後にイメージが消えても、同じ承認と署名を照合し、初回計画から再開する。Infraの `11d0ddfe` はMac miniの必須CIを9分46秒で通過した。配備管理の回帰も通過し、本番の準備・マニフェスト署名・カタログ署名の3ロールに、この版の担当ジョブだけを追加した。適用前後にロールIDと信頼条件をAWSから読み戻した。配備用VMからの実行は初回設定後に確認する。[再開の修正](https://github.com/AtsushiHosaka/pals-release-ops/pull/20) [Infraの回帰](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48664518670)
+
+次のCI短縮では、プログラムを起動する前に照合したGitコミットを記録にも使い、直後の二重読み取りを外した。同じローカルのフリーズ回帰26件で、Gitの呼び出しは6,188回から5,060回に減った。両方で26件が通過した。Mac mini全体への効果と本番配備時間は未計測。[Infraの変更](https://github.com/AtsushiHosaka/pals-infra/commit/522238c8)
+
 ## seq44の変更候補
 
 稼働中のAPIを起点に、レビュー済みの接続プール変更だけを3ファイルに取り込んだ。緊急時は `PALS_DB_POOL_ENABLED=false` で従来の接続方式へ戻せる。Mac miniの必須API回帰は候補コミット `bb2c682` で3分11秒、変更前の基準コミット `e521733` で3分17秒。どちらもジョブの開始から終了までの時間で、キュー待ちや本番での配備時間は含まない。[候補PR](https://github.com/AtsushiHosaka/pals-api/pull/171) [候補CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526893395) [基準CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526566137)
