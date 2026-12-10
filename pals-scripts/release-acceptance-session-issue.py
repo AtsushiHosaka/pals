@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Issue the post-deployment acceptance session without the owner's browser.
 
-A release operator who already holds the production AWS SSO role (pals-prod-member)
-mints a session for ONE dedicated, non-admin acceptance user and writes it in the
+A release operator uses the production AWS SSO profile (pals-prod-member) by default.
+A reviewed workload may select a named AWS profile and pin its exact STS assumed-role ARN.
+The operator or workload mints a session for ONE dedicated, non-admin acceptance user in the
 exact format the release gate and the acceptance browser already consume
 (`pals.acceptance-session.v1`). Nothing in the web app, the API, the Cognito app
 client or the release tooling changes.
@@ -41,12 +42,15 @@ import time
 
 REGION = "ap-northeast-1"
 PROFILE = "pals-prod-member"
+ASSUMED_ROLE_ARN = re.compile(
+    r"arn:aws:sts::(?P<account>[0-9]{12}):assumed-role/[A-Za-z0-9_+=,.@-]{1,64}/[A-Za-z0-9_+=,.@-]{2,64}"
+)
 SCHEMA = "pals.acceptance-session.v1"
 ORIGIN = "https://palschat.site"
 SYMBOLS = "!#$%&*+-=?@^_~"
 MIN_REMAINING_S = 300           # sanity only: production issues 15-minute id and 30-minute access tokens; the gate and capture rely on the refresh token (1 day)
 CODES = frozenset({
-    "invalid_arguments", "aws_unavailable", "caller_account_mismatch", "client_response_invalid",
+    "invalid_arguments", "aws_unavailable", "caller_account_mismatch", "caller_arn_mismatch", "client_response_invalid",
     "client_identity_mismatch", "client_secret_present", "refresh_rotation_not_disabled",
     "refresh_auth_flow_unavailable", "password_auth_flow_unavailable", "user_missing",
     "user_exists", "user_not_confirmed", "user_is_grouped", "user_has_mfa", "user_email_mismatch",
@@ -90,6 +94,12 @@ def validate(args):
          and re.fullmatch(r"[A-Za-z0-9]{1,128}", args.client_id or "") is not None
          and re.fullmatch(r"[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9.-]{1,200}", args.username or "") is not None,
          "invalid_arguments")
+    need(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", args.aws_profile) is not None, "invalid_arguments")
+    if args.expected_caller_arn is None:
+        need(args.aws_profile == PROFILE, "invalid_arguments")
+    else:
+        caller = ASSUMED_ROLE_ARN.fullmatch(args.expected_caller_arn)
+        need(caller is not None and caller["account"] == args.account_id, "invalid_arguments")
 
 
 def new_password(rng=secrets):
@@ -118,7 +128,7 @@ def claims(token):
 class Aws:
     """The small SDK surface used here. `session_factory`/`config_factory`/`unsigned` are test seams."""
 
-    def __init__(self, session_factory=None, config_factory=None, unsigned=None):
+    def __init__(self, session_factory=None, config_factory=None, unsigned=None, *, profile_name=PROFILE):
         if session_factory is None:
             import boto3
             session_factory = boto3.Session
@@ -130,16 +140,18 @@ class Aws:
             unsigned = UNSIGNED
         base = dict(connect_timeout=5, read_timeout=15, retries={"total_max_attempts": 1, "mode": "standard"},
                     ignore_configured_endpoint_urls=True)
-        session = session_factory(profile_name=PROFILE, region_name=REGION)
+        session = session_factory(profile_name=profile_name, region_name=REGION)
         self.sts = session.client("sts", config=config_factory(**base))
         self.idp = session.client("cognito-idp", config=config_factory(**base))
-        # InitiateAuth on a public client is an unauthenticated call: never sign it with the SSO role.
+        # InitiateAuth on a public client is unauthenticated; the signing role is only for admin calls.
         self.public = session.client("cognito-idp", config=config_factory(signature_version=unsigned, **base))
 
 
-def verify_account(aws, args):
+def verify_caller_identity(aws, args):
     identity = aws.sts.get_caller_identity()
     need(isinstance(identity, dict) and identity.get("Account") == args.account_id, "caller_account_mismatch")
+    if args.expected_caller_arn is not None:
+        need(identity.get("Arn") == args.expected_caller_arn, "caller_arn_mismatch")
 
 
 def verify_client(aws, args):
@@ -178,7 +190,7 @@ def set_password(aws, args, password):
 
 
 def check(args, aws):
-    verify_account(aws, args)
+    verify_caller_identity(aws, args)
     verify_client(aws, args)
     _, enabled = user_state(aws, args)
     return {"status": "ready", "user_enabled": enabled}
@@ -233,7 +245,7 @@ def write_private(path, data):
 
 def issue(args, aws, *, clock=time.time, rng=secrets):
     need(bool(args.out), "invalid_arguments")
-    verify_account(aws, args)
+    verify_caller_identity(aws, args)
     verify_client(aws, args)
     sub, enabled = user_state(aws, args)
     if not enabled:
@@ -258,7 +270,7 @@ def issue(args, aws, *, clock=time.time, rng=secrets):
 
 
 def revoke(args, aws, *, rng=secrets):
-    verify_account(aws, args)
+    verify_caller_identity(aws, args)
     failures = 0
     for step in (lambda: aws.idp.admin_user_global_sign_out(UserPoolId=args.user_pool_id, Username=args.username),
                  lambda: set_password(aws, args, new_password(rng)),
@@ -272,7 +284,7 @@ def revoke(args, aws, *, rng=secrets):
 
 
 def provision(args, aws, *, rng=secrets):
-    verify_account(aws, args)
+    verify_caller_identity(aws, args)
     verify_client(aws, args)
     exists = False
     try:
@@ -305,6 +317,8 @@ def parser():
     p.add_argument("command", choices=["check", "issue", "revoke", "provision"])
     for name in ("account-id", "user-pool-id", "client-id", "username"):
         p.add_argument("--" + name, required=True)
+    p.add_argument("--aws-profile", default=PROFILE, help="named AWS profile (default: pals-prod-member)")
+    p.add_argument("--expected-caller-arn", help="exact STS assumed-role ARN, required for a non-default profile")
     p.add_argument("--out", help="absolute path of the session file to create (issue); its directory must be 0700")
     p.add_argument("--apply", action="store_true", help="provision only: actually create the user")
     return p
@@ -314,13 +328,14 @@ def main(argv=None, stdout=None, *, aws_factory=None, clock=time.time, rng=secre
     out = stdout if stdout is not None else sys.stdout
     try:
         try:
-            args = parser().parse_args(argv)
+            with contextlib.redirect_stderr(_Discard()):
+                args = parser().parse_args(argv)
         except SystemExit:
             raise Refusal("invalid_arguments") from None
         validate(args)
         with _quiet_sdk():
             try:
-                aws = (aws_factory or Aws)()
+                aws = aws_factory() if aws_factory is not None else Aws(profile_name=args.aws_profile)
                 if args.command == "check":
                     result = check(args, aws)
                 elif args.command == "issue":

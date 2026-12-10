@@ -3,6 +3,7 @@
 No AWS, Cognito, network or real credential is used. These tests are NOT evidence about live Cognito.
 """
 import base64
+import contextlib
 import importlib.util
 import io
 import json
@@ -14,6 +15,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("issuer", HERE / "release-acceptance-session-issue.py")
@@ -24,6 +26,9 @@ ACCOUNT, POOL, CLIENT = "123456789012", "ap-northeast-1_Fixture", "fixtureclient
 USER = "acceptance-bot@example.invalid"
 SUB = "11111111-2222-3333-4444-555555555555"
 ISSUER = f"https://cognito-idp.ap-northeast-1.amazonaws.com/{POOL}"
+WORKLOAD_PROFILE = "fixture-acceptance-workload"
+WORKLOAD_ARN = f"arn:aws:sts::{ACCOUNT}:assumed-role/FixtureAcceptanceIssuer/fixture-release"
+WORKLOAD_ARGS = ["--aws-profile", WORKLOAD_PROFILE, "--expected-caller-arn", WORKLOAD_ARN]
 
 
 def jwt(payload):
@@ -103,10 +108,11 @@ class Aws:
         self.idp = idp or Idp()
         self.public = Public(self.idp, **over)
         self.account = ACCOUNT
+        self.arn = None
 
         class Sts:
             def get_caller_identity(s):
-                return {"Account": self.account}
+                return {"Account": self.account, "Arn": self.arn}
         self.sts = Sts()
 
 
@@ -223,6 +229,58 @@ class IssuerTests(unittest.TestCase):
         self.assertEqual(aws.idp.calls, ["get"])
         self.assertEqual(aws.idp.passwords, [])
 
+    def test_sdk_uses_the_selected_named_profile(self):
+        for kwargs, expected in (({}, I.PROFILE), ({"profile_name": WORKLOAD_PROFILE}, WORKLOAD_PROFILE)):
+            with self.subTest(profile=expected):
+                session_factory = Mock()
+                I.Aws(session_factory, Mock(), object(), **kwargs)
+                session_factory.assert_called_once_with(profile_name=expected, region_name=I.REGION)
+
+    def test_workload_can_issue_only_on_the_selected_profile_and_role(self):
+        aws = Aws()
+        aws.arn = WORKLOAD_ARN
+        out = io.StringIO()
+        with patch.object(I, "Aws", return_value=aws) as adapter:
+            status = I.main(["issue", *ARGS, *WORKLOAD_ARGS, "--out", self.out], out)
+        adapter.assert_called_once_with(profile_name=WORKLOAD_PROFILE)
+        self.assertEqual((status, json.loads(out.getvalue())["status"]), (0, "issued"))
+        self.assertNotIn(WORKLOAD_ARN, out.getvalue())
+        self.assertNotIn(WORKLOAD_PROFILE, out.getvalue())
+
+    def test_workload_refuses_missing_or_invalid_expected_role_before_aws(self):
+        for extra in (
+            ["--aws-profile", WORKLOAD_PROFILE],
+            ["--aws-profile", "invalid profile", "--expected-caller-arn", WORKLOAD_ARN],
+            ["--aws-profile", WORKLOAD_PROFILE, "--expected-caller-arn", f"arn:aws:iam::{ACCOUNT}:role/Fixture"],
+            ["--aws-profile", WORKLOAD_PROFILE, "--expected-caller-arn", WORKLOAD_ARN.replace(ACCOUNT, "999999999999")],
+            ["--aws-profile", WORKLOAD_PROFILE, "--expected-caller-arn", WORKLOAD_ARN.rsplit("/", 1)[0] + "/*"],
+        ):
+            with self.subTest(extra=extra), patch.object(I, "Aws") as adapter:
+                out = io.StringIO()
+                self.assertEqual(I.main(["check", *ARGS, *extra], out), 2)
+                self.assertEqual(json.loads(out.getvalue())["code"], "invalid_arguments")
+                adapter.assert_not_called()
+
+    def test_every_workload_command_refuses_identity_mismatch_before_cognito(self):
+        identities = (
+            ("999999999999", WORKLOAD_ARN, "caller_account_mismatch"),
+            (ACCOUNT, None, "caller_arn_mismatch"),
+            (ACCOUNT, WORKLOAD_ARN.replace("FixtureAcceptanceIssuer", "OtherRole"), "caller_arn_mismatch"),
+            (ACCOUNT, WORKLOAD_ARN.replace("/fixture-release", "/other-session"), "caller_arn_mismatch"),
+        )
+        for command in ("check", "issue", "revoke", "provision"):
+            for account, arn, code in identities:
+                with self.subTest(command=command, code=code, arn=arn):
+                    aws = Aws()
+                    aws.account, aws.arn = account, arn
+                    aws.idp = Mock(spec=Idp)
+                    extra = {"issue": ["--out", self.out], "provision": ["--apply"]}.get(command, [])
+                    status, printed = self.run_cli(command, aws, [*WORKLOAD_ARGS, *extra])
+                    self.assertEqual((status, json.loads(printed)["code"]), (2, code))
+                    self.assertNotIn(WORKLOAD_ARN, printed)
+                    self.assertEqual(aws.idp.mock_calls, [])
+                    self.assertFalse(os.path.lexists(self.out))
+
     def test_revoke_signs_out_rotates_and_disables_even_if_a_step_fails(self):
         aws = Aws()
         status, _ = self.run_cli("revoke", aws)
@@ -255,6 +313,12 @@ class IssuerTests(unittest.TestCase):
         out = io.StringIO()
         self.assertEqual(I.main(["issue", "--account-id", "1"], out, aws_factory=lambda: Aws()), 2)
         self.assertEqual(json.loads(out.getvalue())["code"], "invalid_arguments")
+
+        out, errors = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            self.assertEqual(I.main(["check", *ARGS, "unexpected-sensitive-input"], out), 2)
+        self.assertEqual(json.loads(out.getvalue()), {"status": "refused", "code": "invalid_arguments"})
+        self.assertEqual(errors.getvalue(), "")
 
         def boom():
             raise RuntimeError("secret detail")
