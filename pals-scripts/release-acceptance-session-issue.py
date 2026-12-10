@@ -59,7 +59,7 @@ CODES = frozenset({
     "user_exists", "user_not_confirmed", "user_is_grouped", "user_has_mfa", "user_email_mismatch",
     "login_failed", "login_challenge", "tokens_invalid", "token_claims_mismatch", "token_too_short_lived",
     "password_rotation_failed", "output_directory_unsafe", "output_exists", "output_write_failed",
-    "revoke_incomplete", "provision_failed",
+    "revoke_incomplete", "provision_failed", "provision_cleanup_unverified",
     "broker_binding_mismatch", "broker_response_invalid", "user_already_enabled", "user_subject_mismatch",
 })
 
@@ -420,30 +420,46 @@ def broker_handler(event, context, *, environ=None, aws_factory=None, clock=time
 def provision(args, aws, *, rng=secrets):
     verify_caller_identity(aws, args)
     verify_client(aws, args)
-    exists = False
     try:
-        existing = aws.idp.admin_get_user(UserPoolId=args.user_pool_id, Username=args.username)
-        # A user that was created but never finished (the password step was refused) has never logged in: finish it.
-        need(existing.get("UserStatus") == "FORCE_CHANGE_PASSWORD", "user_exists")
-        exists = True
-    except Refusal:
-        raise
+        aws.idp.admin_get_user(UserPoolId=args.user_pool_id, Username=args.username)
     except Exception as error:  # noqa: BLE001
         need(type(error).__name__ == "UserNotFoundException", "aws_unavailable")
-    plan = ([] if exists else ["admin_create_user(MessageAction=SUPPRESS,email_verified=true)"]) + [
-        "admin_set_user_password(random,permanent)", "admin_disable_user"]
+    else:
+        raise Refusal("user_exists")
+    plan = ["admin_create_user(MessageAction=SUPPRESS,email_verified=true,random_temporary_password)",
+            "admin_set_user_password(random,permanent)", "admin_disable_user", "admin_get_user(disabled_readback)"]
     if not args.apply:
         return {"status": "dry_run", "would_run": plan}
+
     try:
-        if not exists:
-            aws.idp.admin_create_user(UserPoolId=args.user_pool_id, Username=args.username, MessageAction="SUPPRESS",
-                                      UserAttributes=[{"Name": "email", "Value": args.username},
-                                                      {"Name": "email_verified", "Value": "true"}])
-        set_password(aws, args, new_password(rng))
-        aws.idp.admin_disable_user(UserPoolId=args.user_pool_id, Username=args.username)
+        response = aws.idp.admin_create_user(
+            UserPoolId=args.user_pool_id, Username=args.username, MessageAction="SUPPRESS",
+            TemporaryPassword=new_password(rng), UserAttributes=[
+                {"Name": "email", "Value": args.username}, {"Name": "email_verified", "Value": "true"},
+            ],
+        )
     except Exception:  # noqa: BLE001
         raise Refusal("provision_failed") from None
-    return {"status": "provisioned", "enabled": False}
+
+    attributes = {entry["Name"]: entry["Value"] for entry in response.get("User", {}).get("Attributes", [])}
+    sub = attributes.get("sub", "")
+    need(COGNITO_SUB.fullmatch(sub) is not None and attributes.get("email") == args.username,
+         "provision_cleanup_unverified")
+    target = {"UserPoolId": args.user_pool_id, "Username": sub}
+    try:
+        aws.idp.admin_set_user_password(**target, Password=new_password(rng), Permanent=True)
+    except Exception:  # noqa: BLE001
+        raise Refusal("provision_failed") from None
+    finally:
+        try:
+            aws.idp.admin_disable_user(**target)
+            disabled = aws.idp.admin_get_user(**target)
+            confirmed_sub = any(entry == {"Name": "sub", "Value": sub} for entry in disabled["UserAttributes"])
+            need(disabled.get("Enabled") is False and confirmed_sub, "provision_cleanup_unverified")
+        except Exception:  # noqa: BLE001
+            raise Refusal("provision_cleanup_unverified") from None
+    need(disabled.get("UserStatus") == "CONFIRMED", "provision_failed")
+    return {"status": "provisioned", "enabled": False, "subject": sub}
 
 
 def parser():
