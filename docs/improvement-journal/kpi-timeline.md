@@ -371,3 +371,5 @@
 | 2026-12-10 | 固定文書の生成元を検証 | Mac miniの切替回帰1件が失敗。修正後に通過 | [記録](entries/2026-12-10-alpha-catalog-renderer.md) |
 | 2026-12-10 | 切替スクリプトの分割元を検証 | Mac miniの切替回帰1件が失敗。修正後に通過 | [記録](entries/2026-12-10-alpha-step-bundle.md) |
 | 2026-12-10 | 受入専用アカウントの無料枠を読み取る | 0/2件。再試行はHTTP 403。両試行とも専用セッションを失効 | [記録](entries/2026-12-10-alpha-acceptance-quota.md) |
+| 2026-12-11 | 配備専用VMへの初回割り当て | 実行0/1件。登録ラベルの不一致で未割り当てのまま中止 | [初回を停止](entries/2026-12-11-alpha-release-runner-label.md) |
+| 2026-12-11 | 個人SSOなしで候補を組み立て | 1/1件成功。ジョブ13秒、組み立て2秒。通しの配備時間は未計測 | [組み立て](entries/2026-12-11-alpha-live-candidate-assembly.md) |
