@@ -6,7 +6,9 @@
 
 InfraのPR #508では、差分判定から必須チェックの成功まで8分54秒かかった。4つの回帰ジョブすべてが既存のMac miniで通った。最長の切替回帰は8分30秒だった。対象はPRのコミット `39fe85f`。この時間には本番の切替と機能受入を含まない。[ジョブと時刻](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48509789972)
 
-CI専用のPR #507をマージし、Infraの `main` に、GitHub Actions発行の `infra-pr-regression` を必須として設定した。同じリポジトリのPRでは、`docs/` 配下のMarkdownのみの変更に軽量チェックを使い、その他の変更では4つの回帰を実行する。APIとWebは既存の保護ブランチを起点に、必須の回帰がPRで実行される変更を提出した。[Infra #507](https://github.com/AtsushiHosaka/pals-infra/pull/507) [API #169](https://github.com/AtsushiHosaka/pals-api/pull/169) [Web #123](https://github.com/AtsushiHosaka/pals-webfront/pull/123)
+CI専用のPR #507をマージし、Infraの `main` に、GitHub Actions発行の `infra-pr-regression` を必須として設定した。同じリポジトリのPRでは、`docs/` 配下のMarkdownのみの変更に軽量チェックを使い、その他の変更では4つの回帰を実行する。[Infra #507](https://github.com/AtsushiHosaka/pals-infra/pull/507)
+
+現行の `main` 向けPRでも、APIの実PostgreSQLとTLSを使う回帰が12分05秒、WebのChromiumと本番ビルドを含む回帰が4分02秒で通った。どちらもジョブの開始から終了までの時間で、PRのキュー待ちは含まない。成功したコミットを照合して、CIの変更をマージした。[API #170の実行](https://github.com/AtsushiHosaka/pals-api/actions/runs/48515821780) [Web #124の実行](https://github.com/AtsushiHosaka/pals-webfront/actions/runs/48515822420)
 
 ## seq43αの受入条件
 
