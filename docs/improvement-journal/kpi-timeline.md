@@ -344,3 +344,15 @@
 | 2026-12-10 | 配備VMの初回Chromium起動 | 0/1件。作業ディレクトリへのアクセスを拒否 | [初回の停止](entries/2026-12-10-prod-release-vm-browser-refusal.md) |
 | 2026-12-10 | 専用の作業場所でChromiumを起動 | 1/1件。ローカルの確認ページを読み込み | [再実行](entries/2026-12-10-prod-release-vm-browser-smoke.md) |
 | 2026-12-10 | 受入専用アカウントの作成前照合 | 本番Cognitoの読み取り1/1件。予定したアカウントの不存在を確認 | [作成前照合](entries/2026-12-10-acceptance-provision-dry-run.md) |
+| 2026-12-10 | 本番の受入専用アカウントを初回登録 | 1/1件。無効状態と確認済み状態を別の読み取りで確認 | [初回登録](entries/2026-12-10-acceptance-user-created-disabled.md) |
+| 2026-12-10 | 発行関数に専用の同時実行枠を設定 | 0/1件。本番上限が10のためAWSが拒否 | [上限による拒否](entries/2026-12-10-acceptance-issuer-concurrency-refusal.md) |
+| 2026-12-10 | 発行と失効の初回本番試験 | 1/1件。アカウントの無効状態と一時ファイルの削除を確認 | [本番の発行試験](entries/2026-12-10-acceptance-issuer-first-smoke.md) |
+| 2026-12-10 | ホスト転送コマンドが上限を超過 | Mac miniの4試行ともホストのステージで停止 | [サイズによる停止](entries/2026-12-10-release-host-packet-size-refusal.md) |
+| 2026-12-10 | ホストへの転送対象を絞って再試行 | Mac miniで2/4件。controlの実行時依存が不足 | [依存ファイルの不足](entries/2026-12-10-release-host-dependency-refusal.md) |
+| 2026-12-10 | ホストの依存ファイルを復元して再試行 | ローカルのLinux・Dockerで4/4件 | [修正後のローカル試験](entries/2026-12-10-release-host-dependency-local-pass.md) |
+| 2026-12-10 | 修正後のホスト試験をMac miniで実行 | 4/4件。ジョブは49秒 | [修正後のCI](entries/2026-12-10-release-host-dependency-ci-pass.md) |
+| 2026-12-10 | AWSへLambda同時実行上限11を申請 | 0/1件。既定値を超える申請値を求められて停止 | [申請の拒否](entries/2026-12-10-acceptance-lambda-quota-refusal.md) |
+| 2026-12-10 | 発行関数の排他と通常の発行・失効を本番確認 | 2/2件。専用アカウントの無効状態とロックの不存在を読み戻し | [排他試験](entries/2026-12-10-acceptance-issuer-lease-live.md) |
+| 2026-12-10 | Mac miniでInfra候補の必須CIを通す | 4/4ジョブ。差分判定開始から必須チェック完了まで583秒 | [必須CI](entries/2026-12-10-infra-alpha-regression-ci.md) |
+| 2026-12-10 | 配備VMの2つの短命資格で本番を読む | 2/2件。1ジョブで26秒 | [配備VMの受入準備](entries/2026-12-10-acceptance-workloads-ci.md) |
+| 2026-12-10 | 試験用Gitを個別にコピーして回帰を比較 | 同じ173件を各3回。中央値53.81秒から32.83秒 | [試験用Gitの比較](entries/2026-12-10-infra-git-fixture-seed.md) |
