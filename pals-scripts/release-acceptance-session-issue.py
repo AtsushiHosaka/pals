@@ -3,6 +3,7 @@
 
 A release operator uses the production AWS SSO profile (pals-prod-member) by default.
 A reviewed workload may select a named AWS profile and pin its exact STS assumed-role ARN.
+The workload can also invoke a published issuer Lambda version with a fixed Cognito subject.
 The operator or workload mints a `pals.acceptance-session.v1` session for one
 dedicated, non-admin user. The production acceptance runner consumes this private file.
 
@@ -42,6 +43,11 @@ PROFILE = "pals-prod-member"
 ASSUMED_ROLE_ARN = re.compile(
     r"arn:aws:sts::(?P<account>[0-9]{12}):assumed-role/[A-Za-z0-9_+=,.@-]{1,64}/[A-Za-z0-9_+=,.@-]{2,64}"
 )
+BROKER_ARN = re.compile(r"arn:aws:lambda:ap-northeast-1:(?P<account>[0-9]{12}):function:[A-Za-z0-9_-]{1,64}:(?P<version>[1-9][0-9]{0,18})")
+COGNITO_SUB = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+BROKER_ACTIONS = frozenset({"check", "issue", "revoke"})
+BROKER_BINDING = ("account_id", "user_pool_id", "client_id", "username", "broker_expected_sub")
+TOKEN_KEYS = ("AccessToken", "IdToken", "RefreshToken")
 SCHEMA = "pals.acceptance-session.v1"
 ORIGIN = "https://palschat.site"
 SYMBOLS = "!#$%&*+-=?@^_~"
@@ -54,6 +60,7 @@ CODES = frozenset({
     "login_failed", "login_challenge", "tokens_invalid", "token_claims_mismatch", "token_too_short_lived",
     "password_rotation_failed", "output_directory_unsafe", "output_exists", "output_write_failed",
     "revoke_incomplete", "provision_failed",
+    "broker_binding_mismatch", "broker_response_invalid", "user_already_enabled", "user_subject_mismatch",
 })
 
 
@@ -85,6 +92,11 @@ def need(condition, code):
         raise Refusal(code)
 
 
+def refusal(error=None):
+    code = str(error) if isinstance(error, Refusal) else None
+    return {"status": "refused", "code": code if code in CODES else "aws_unavailable"}
+
+
 def validate(args):
     need(re.fullmatch(r"[0-9]{12}", args.account_id or "") is not None
          and re.fullmatch(re.escape(REGION) + r"_[A-Za-z0-9]{1,64}", args.user_pool_id or "") is not None
@@ -97,6 +109,13 @@ def validate(args):
     else:
         caller = ASSUMED_ROLE_ARN.fullmatch(args.expected_caller_arn)
         need(caller is not None and caller["account"] == args.account_id, "invalid_arguments")
+    broker_arn = args.broker_function_arn
+    need((broker_arn is None) == (args.broker_expected_sub is None), "invalid_arguments")
+    if broker_arn is not None:
+        function = BROKER_ARN.fullmatch(broker_arn)
+        need(function is not None and function["account"] == args.account_id
+             and COGNITO_SUB.fullmatch(args.broker_expected_sub) is not None
+             and args.command in BROKER_ACTIONS and not args.apply, "invalid_arguments")
 
 
 def new_password(rng=secrets):
@@ -122,6 +141,11 @@ def claims(token):
     return value
 
 
+def sdk_options(read_timeout=15):
+    return dict(connect_timeout=5, read_timeout=read_timeout, retries={"total_max_attempts": 1, "mode": "standard"},
+                ignore_configured_endpoint_urls=True)
+
+
 class Aws:
     """The small SDK surface used here. `session_factory`/`config_factory`/`unsigned` are test seams."""
 
@@ -135,13 +159,24 @@ class Aws:
         if unsigned is None:
             from botocore import UNSIGNED
             unsigned = UNSIGNED
-        base = dict(connect_timeout=5, read_timeout=15, retries={"total_max_attempts": 1, "mode": "standard"},
-                    ignore_configured_endpoint_urls=True)
+        base = sdk_options()
         session = session_factory(profile_name=profile_name, region_name=REGION)
         self.sts = session.client("sts", config=config_factory(**base))
         self.idp = session.client("cognito-idp", config=config_factory(**base))
         # InitiateAuth on a public client is unauthenticated; the signing role is only for admin calls.
         self.public = session.client("cognito-idp", config=config_factory(signature_version=unsigned, **base))
+
+
+class Broker:
+    """The release workload uses STS and Lambda, with no Cognito admin client."""
+
+    def __init__(self, profile_name):
+        import boto3
+        from botocore.config import Config
+
+        session = boto3.Session(profile_name=profile_name, region_name=REGION)
+        self.sts = session.client("sts", config=Config(**sdk_options()))
+        self.function = session.client("lambda", config=Config(**sdk_options(read_timeout=105)))
 
 
 def verify_caller_identity(aws, args):
@@ -168,22 +203,30 @@ def verify_client(aws, args):
 def user_state(aws, args):
     """-> (sub, enabled). Refuses an unconfirmed, grouped (admin-like), MFA-enrolled or other-address user."""
     try:
-        user = aws.idp.admin_get_user(UserPoolId=args.user_pool_id, Username=args.username)
+        user = aws.idp.admin_get_user(UserPoolId=args.user_pool_id, Username=admin_subject(args))
     except Exception as error:  # noqa: BLE001
         if type(error).__name__ == "UserNotFoundException":
             raise Refusal("user_missing") from None
         raise
     need(user.get("UserStatus") == "CONFIRMED", "user_not_confirmed")
-    need(not user.get("UserMFASettingList") and not user.get("MFAOptions"), "user_has_mfa")
+    need(not any(user.get(field) for field in ("UserMFASettingList", "MFAOptions", "PreferredMfaSetting")), "user_has_mfa")
     attributes = {a.get("Name"): a.get("Value") for a in user.get("UserAttributes", [])}
     need(attributes.get("email", "").lower() == args.username.lower() and attributes.get("sub"), "user_email_mismatch")
-    groups = aws.idp.admin_list_groups_for_user(UserPoolId=args.user_pool_id, Username=args.username)
-    need(not groups.get("Groups"), "user_is_grouped")
+    if args.broker_expected_sub is not None:
+        need(attributes["sub"] == args.broker_expected_sub, "user_subject_mismatch")
+        need(type(user.get("Enabled")) is bool, "aws_unavailable")
+    groups = aws.idp.admin_list_groups_for_user(UserPoolId=args.user_pool_id, Username=admin_subject(args))
+    need(groups.get("Groups") == [] and not groups.get("NextToken"), "user_is_grouped")
     return attributes["sub"], bool(user.get("Enabled", True))
 
 
+def admin_subject(args):
+    # Cognito's sub selects the original user even if an email alias is transferred.
+    return args.broker_expected_sub or args.username
+
+
 def set_password(aws, args, password):
-    aws.idp.admin_set_user_password(UserPoolId=args.user_pool_id, Username=args.username, Password=password, Permanent=True)
+    aws.idp.admin_set_user_password(UserPoolId=args.user_pool_id, Username=admin_subject(args), Password=password, Permanent=True)
 
 
 def check(args, aws):
@@ -223,13 +266,17 @@ def session_document(result, args, sub, now):
     return {"schema_version": SCHEMA, "origin": ORIGIN, "session_storage": storage}, min(a["exp"], i["exp"]) - now
 
 
-def write_private(path, data):
+def verify_output(path):
     need(os.path.isabs(path), "output_directory_unsafe")
     directory = os.path.dirname(path)
     info = os.lstat(directory) if os.path.lexists(directory) else None
     need(info is not None and stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077,
          "output_directory_unsafe")
     need(not os.path.lexists(path), "output_exists")
+
+
+def write_private(path, data):
+    verify_output(path)
     try:
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(descriptor, "wb") as stream:
@@ -245,9 +292,13 @@ def issue(args, aws, *, clock=time.time, rng=secrets):
     verify_caller_identity(aws, args)
     verify_client(aws, args)
     sub, enabled = user_state(aws, args)
+    result = rotate_login(args, aws, enabled, rng)
+    return save_session(args, result, sub, clock)
+
+
+def rotate_login(args, aws, enabled, rng):
     if not enabled:
-        aws.idp.admin_enable_user(UserPoolId=args.user_pool_id, Username=args.username)
-    document, remaining = None, 0
+        aws.idp.admin_enable_user(UserPoolId=args.user_pool_id, Username=admin_subject(args))
     password = new_password(rng)
     set_password(aws, args, password)
     try:
@@ -259,6 +310,10 @@ def issue(args, aws, *, clock=time.time, rng=secrets):
         except Exception:  # noqa: BLE001
             raise Refusal("password_rotation_failed") from None
         password = None
+    return result
+
+
+def save_session(args, result, sub, clock):
     document, remaining = session_document(result, args, sub, int(clock()))
     raw = json.dumps(document, separators=(",", ":")).encode()
     write_private(args.out, raw)
@@ -268,16 +323,98 @@ def issue(args, aws, *, clock=time.time, rng=secrets):
 
 def revoke(args, aws, *, rng=secrets):
     verify_caller_identity(aws, args)
+    return revoke_subject(args, aws, rng)
+
+
+def revoke_subject(args, aws, rng):
     failures = 0
-    for step in (lambda: aws.idp.admin_user_global_sign_out(UserPoolId=args.user_pool_id, Username=args.username),
+    for step in (lambda: aws.idp.admin_user_global_sign_out(UserPoolId=args.user_pool_id, Username=admin_subject(args)),
                  lambda: set_password(aws, args, new_password(rng)),
-                 lambda: aws.idp.admin_disable_user(UserPoolId=args.user_pool_id, Username=args.username)):
+                 lambda: aws.idp.admin_disable_user(UserPoolId=args.user_pool_id, Username=admin_subject(args))):
         try:
             step()
         except Exception:  # noqa: BLE001 -- keep going: every step narrows the exposure
             failures += 1
     need(failures == 0, "revoke_incomplete")
     return {"status": "revoked"}
+
+
+def binding_sha256(args):
+    fields = {name: getattr(args, name) for name in BROKER_BINDING}
+    return hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def invoke_broker(args, broker, clock):
+    if args.command == "issue":
+        need(bool(args.out), "invalid_arguments")
+        verify_output(args.out)
+    verify_caller_identity(broker, args)
+    request = {"version": 1, "action": args.command, "binding_sha256": binding_sha256(args)}
+    response = broker.function.invoke(FunctionName=args.broker_function_arn, InvocationType="RequestResponse",
+                                      Payload=json.dumps(request, separators=(",", ":")).encode())
+    with contextlib.closing(response["Payload"]) as stream:
+        need(response.get("StatusCode") == 200 and "FunctionError" not in response
+             and response.get("ExecutedVersion") == args.broker_function_arn.rsplit(":", 1)[1], "broker_response_invalid")
+        payload = stream.read(65537)
+    need(len(payload) <= 65536, "broker_response_invalid")
+    try:
+        reply = json.loads(payload)
+    except (UnicodeError, ValueError):
+        raise Refusal("broker_response_invalid") from None
+    need(isinstance(reply, dict), "broker_response_invalid")
+    if reply.get("status") == "refused":
+        code = reply.get("code")
+        need(set(reply) == {"status", "code"} and isinstance(code, str) and code in CODES, "broker_response_invalid")
+        raise Refusal(code)
+    if args.command == "check":
+        need(set(reply) == {"status", "user_enabled"} and reply["status"] == "ready"
+             and type(reply["user_enabled"]) is bool, "broker_response_invalid")
+        return reply
+    if args.command == "revoke":
+        need(reply == {"status": "revoked"}, "broker_response_invalid")
+        return reply
+    tokens = reply.get("tokens")
+    need(set(reply) == {"status", "tokens"} and reply["status"] == "issued" and isinstance(tokens, dict)
+         and set(tokens) == set(TOKEN_KEYS), "broker_response_invalid")
+    return save_session(args, tokens, args.broker_expected_sub, clock)
+
+
+def broker_handler(event, context, *, environ=None, aws_factory=None, clock=time.time, rng=secrets):
+    """Lambda handler. Package this file as issuer.py and use issuer.broker_handler."""
+    source = os.environ if environ is None else environ
+    try:
+        with _quiet_sdk():
+            need(isinstance(event, dict) and set(event) == {"version", "action", "binding_sha256"}
+                 and type(event["version"]) is int and event["version"] == 1
+                 and isinstance(event["action"], str) and event["action"] in BROKER_ACTIONS
+                 and isinstance(event["binding_sha256"], str)
+                 and re.fullmatch(r"[0-9a-f]{64}", event["binding_sha256"]) is not None, "invalid_arguments")
+            target = {name: source.get("PALS_ISSUER_" + name.upper()) for name in BROKER_BINDING}
+            args = argparse.Namespace(**target, command=event["action"], aws_profile=PROFILE, expected_caller_arn=None,
+                                      broker_function_arn=context.invoked_function_arn, apply=False)
+            validate(args)
+            need(args.broker_function_arn.rsplit(":", 1)[1] == context.function_version
+                 and secrets.compare_digest(binding_sha256(args), event["binding_sha256"]), "broker_binding_mismatch")
+            aws = aws_factory() if aws_factory is not None else Aws(profile_name=None)
+            verify_caller_identity(aws, args)
+            verify_client(aws, args)
+            sub, enabled = user_state(aws, args)
+            if args.command == "check":
+                return {"status": "ready", "user_enabled": enabled}
+            if args.command == "revoke":
+                return revoke_subject(args, aws, rng)
+            need(not enabled, "user_already_enabled")
+            try:
+                tokens = rotate_login(args, aws, enabled, rng)
+                session_document(tokens, args, sub, int(clock()))
+            except Exception:  # A failed issue must leave the dedicated subject disabled if cleanup succeeds.
+                revoke_subject(args, aws, rng)
+                raise
+            return {"status": "issued", "tokens": {name: tokens[name] for name in TOKEN_KEYS}}
+    except Refusal as error:
+        return refusal(error)
+    except Exception:
+        return refusal()
 
 
 def provision(args, aws, *, rng=secrets):
@@ -316,12 +453,14 @@ def parser():
         p.add_argument("--" + name, required=True)
     p.add_argument("--aws-profile", default=PROFILE, help="named AWS profile (default: pals-prod-member)")
     p.add_argument("--expected-caller-arn", help="exact STS assumed-role ARN, required for a non-default profile")
+    p.add_argument("--broker-function-arn", help="exact published Lambda version ARN, with a numeric qualifier")
+    p.add_argument("--broker-expected-sub", help="fixed Cognito user UUID approved for this Lambda version")
     p.add_argument("--out", help="absolute path of the session file to create (issue); its directory must be 0700")
     p.add_argument("--apply", action="store_true", help="provision only: actually create the user")
     return p
 
 
-def main(argv=None, stdout=None, *, aws_factory=None, clock=time.time, rng=secrets):
+def main(argv=None, stdout=None, *, aws_factory=None, broker_factory=None, clock=time.time, rng=secrets):
     out = stdout if stdout is not None else sys.stdout
     try:
         try:
@@ -332,23 +471,27 @@ def main(argv=None, stdout=None, *, aws_factory=None, clock=time.time, rng=secre
         validate(args)
         with _quiet_sdk():
             try:
-                aws = aws_factory() if aws_factory is not None else Aws(profile_name=args.aws_profile)
-                if args.command == "check":
-                    result = check(args, aws)
-                elif args.command == "issue":
-                    result = issue(args, aws, clock=clock, rng=rng)
-                elif args.command == "revoke":
-                    result = revoke(args, aws, rng=rng)
+                if args.broker_function_arn is not None:
+                    need(args.expected_caller_arn is not None, "invalid_arguments")
+                    broker = (broker_factory or Broker)(args.aws_profile)
+                    result = invoke_broker(args, broker, clock)
                 else:
-                    result = provision(args, aws, rng=rng)
+                    aws = aws_factory() if aws_factory is not None else Aws(profile_name=args.aws_profile)
+                    if args.command == "check":
+                        result = check(args, aws)
+                    elif args.command == "issue":
+                        result = issue(args, aws, clock=clock, rng=rng)
+                    elif args.command == "revoke":
+                        result = revoke(args, aws, rng=rng)
+                    else:
+                        result = provision(args, aws, rng=rng)
             except Refusal:
                 raise
             except Exception:  # noqa: BLE001
                 raise Refusal("aws_unavailable") from None
         status = 0
     except Refusal as error:
-        code = str(error)
-        result, status = {"status": "refused", "code": code if code in CODES else "aws_unavailable"}, 2
+        result, status = refusal(error), 2
     out.write(json.dumps(result, separators=(",", ":")) + "\n")
     return status
 
