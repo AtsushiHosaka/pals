@@ -31,4 +31,5 @@ python3 -m unittest discover -s "$root/pals-scripts/tests" -p test_lane_subject_
 python3 "$root/pals-scripts/tests/test_provider_relay.py"
 python3 -m unittest discover -s "$root/pals-scripts/tests" -p test_relay_compose.py
 node --test "$root/pals-scripts/tests/release-acceptance-browser.test.cjs"
+node --test "$root/pals-scripts/tests/release-billing-preflight-browser.test.cjs"
 node --test "$root/pals-scripts/tests/local-qualification-browser.test.cjs"
