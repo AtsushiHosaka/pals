@@ -5,6 +5,7 @@ import io
 import json
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 
 SPEC = importlib.util.spec_from_file_location(
@@ -17,7 +18,8 @@ DESCRIPTOR = {
     "region": "ap-northeast-1", "account_id": "123456789012",
     "user_pool_id": "ap-northeast-1_Example", "client_id": "exampleClient123",
 }
-WORKLOAD = {**DESCRIPTOR, "profile": "pals-acceptance-workload",
+BROKER = "arn:aws:lambda:ap-northeast-1:123456789012:function:pals-release-cognito-refresh-policy:2"
+WORKLOAD = {**DESCRIPTOR, "profile": "pals-acceptance-workload", "refresh_broker_arn": BROKER,
             "expected_caller_arn": "arn:aws:sts::123456789012:assumed-role/AcceptanceObserver/release-runner"}
 
 
@@ -31,6 +33,8 @@ class SDK:
         self.calls = []
         self.fail = None
         self.noisy = False
+        self.broker_version = "2"
+        self.broker_reply = b'{"allowed":true}'
 
     def config(self, **options):
         self.calls.append(("config", options))
@@ -63,6 +67,10 @@ class SDK:
         if self.fail == "describe":
             raise RuntimeError("private SDK exception")
         return self.response
+
+    def invoke(self, **options):
+        self.calls.append(("invoke", options))
+        return {"StatusCode": 200, "ExecutedVersion": self.broker_version, "Payload": io.BytesIO(self.broker_reply)}
 
 
 class CognitoRefreshPolicyTest(unittest.TestCase):
@@ -112,10 +120,11 @@ class CognitoRefreshPolicyTest(unittest.TestCase):
                 self.refused(sdk, "refresh_rotation_not_disabled")
 
     def test_secret_presence_is_refused_even_if_empty(self):
-        for secret in ("private", "", None):
-            sdk = SDK()
-            sdk.response["UserPoolClient"]["ClientSecret"] = secret
-            self.refused(sdk, "client_secret_present")
+        for field in ("ClientSecret", "ClientSecretArn"):
+            for secret in ("private", "", None):
+                sdk = SDK()
+                sdk.response["UserPoolClient"][field] = secret
+                self.refused(sdk, "client_secret_present")
 
     def test_refresh_flow_must_be_explicitly_enabled(self):
         for flows in (None, [], ["ALLOW_USER_SRP_AUTH"], "ALLOW_REFRESH_TOKEN_AUTH",
@@ -134,16 +143,50 @@ class CognitoRefreshPolicyTest(unittest.TestCase):
             self.refused(sdk, "caller_account_mismatch")
             self.assertFalse(any(row[0] == "describe_user_pool_client" for row in sdk.calls))
 
-    def test_workload_profile_checks_exact_caller_before_cognito(self):
+    def test_workload_profile_checks_exact_caller_and_only_invokes_qualified_broker(self):
         sdk = SDK()
         sdk.identity["Arn"] = WORKLOAD["expected_caller_arn"]
         self.assertEqual(self.invoke(WORKLOAD, sdk)[0], {"allowed": True})
         self.assertIn(("session", {"profile_name": WORKLOAD["profile"], "region_name": DESCRIPTOR["region"]}), sdk.calls)
+        self.assertEqual([row[1] for row in sdk.calls if row[0] == "client"], ["sts", "lambda"])
+        _, request = sdk.calls[-1]
+        self.assertEqual((request["FunctionName"], request["InvocationType"]), (BROKER, "RequestResponse"))
+        self.assertEqual(json.loads(request["Payload"]), {"schema_version": P.BROKER_SCHEMA,
+                                                          "binding_sha256": P.binding_sha256(DESCRIPTOR)})
         for arn in (None, WORKLOAD["expected_caller_arn"] + "-other"):
             sdk = SDK()
             sdk.identity["Arn"] = arn
             self.assertEqual(self.invoke(WORKLOAD, sdk)[0], {"allowed": False, "code": "caller_arn_mismatch"})
             self.assertEqual([row[1] for row in sdk.calls if row[0] == "client"], ["sts"])
+
+    def test_workload_rejects_ambiguous_or_leaky_lambda_replies(self):
+        for version, payload in (("1", b'{"allowed":true}'), ("2", b'{"allowed":true,"client_secret":"private"}'),
+                                 ("2", b'{"allowed":false,"code":"private"}'), ("2", b'{"allowed":1}'),
+                                 ("2", b'{"allowed":true,"allowed":true}')):
+            sdk = SDK(); sdk.identity["Arn"] = WORKLOAD["expected_caller_arn"]
+            sdk.broker_version, sdk.broker_reply = version, payload
+            self.assertEqual(self.invoke(WORKLOAD, sdk)[0], {"allowed": False, "code": "broker_response_invalid"})
+            self.assertNotIn("cognito-idp", [row[1] for row in sdk.calls if row[0] == "client"])
+
+    def test_handler_only_reads_reviewed_client_and_never_returns_provider_data(self):
+        ctx = SimpleNamespace(invoked_function_arn=BROKER, function_version="2")
+        env = {"PALS_REFRESH_ACCOUNT_ID": DESCRIPTOR["account_id"], "PALS_REFRESH_USER_POOL_ID": DESCRIPTOR["user_pool_id"],
+               "PALS_REFRESH_CLIENT_ID": DESCRIPTOR["client_id"]}
+        request = {"schema_version": P.BROKER_SCHEMA, "binding_sha256": P.binding_sha256(DESCRIPTOR)}
+        sdk = SDK()
+        def run(event):
+            return P.broker_handler(event, ctx, environ=env, session_factory=sdk.session, config_factory=sdk.config)
+        for event in ({**request, "client_id": "OtherClient"}, {**request, "binding_sha256": "a" * 64}):
+            self.assertEqual(run(event), {"allowed": False, "code": "broker_binding_mismatch"})
+        ctx.function_version = "1"
+        self.assertEqual(run(request), {"allowed": False, "code": "broker_binding_mismatch"})
+        self.assertFalse(sdk.calls)
+        ctx.function_version = "2"
+        self.assertEqual(run(request), {"allowed": True})
+        self.assertEqual(sdk.calls[-1], ("describe_user_pool_client", {"UserPoolId": DESCRIPTOR["user_pool_id"],
+                                                                      "ClientId": DESCRIPTOR["client_id"]}))
+        sdk.response["UserPoolClient"]["ClientSecret"] = "returned-private-value"
+        self.assertEqual(run(request), {"allowed": False, "code": "client_secret_present"})
 
     def test_response_pool_and_client_identity_must_match(self):
         for key in ("UserPoolId", "ClientId"):
@@ -171,6 +214,10 @@ class CognitoRefreshPolicyTest(unittest.TestCase):
                  {**WORKLOAD, "profile": "--other"},
                  {**WORKLOAD, "profile": "a" * 65},
                  {**WORKLOAD, "expected_caller_arn": "arn:aws:iam::123456789012:role/AcceptanceObserver"},
+                 {**WORKLOAD, "refresh_broker_arn": BROKER.replace("123456789012", "000000000001")},
+                 {**WORKLOAD, "refresh_broker_arn": BROKER.replace("cognito-refresh-policy", "acceptance-issuer")},
+                 {**WORKLOAD, "refresh_broker_arn": BROKER[:-1] + "$LATEST"},
+                 {key: value for key, value in WORKLOAD.items() if key != "refresh_broker_arn"},
                  {**WORKLOAD, "account_id": "000000000001"}]
         for key, values in {
             "region": ["us-east-1", None, "ap-northeast-1\n"],

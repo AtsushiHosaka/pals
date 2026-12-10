@@ -15,6 +15,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parents[1]
@@ -171,7 +172,8 @@ class IssuerTests(unittest.TestCase):
         node = shutil.which("node")
         self.assertIsNotNone(node, "node is required: a skipped consumer check is not evidence")
         authority = {"region": I.REGION, "account_id": ACCOUNT}
-        workload = {**authority, "profile": WORKLOAD_PROFILE, "expected_caller_arn": WORKLOAD_ARN}
+        workload = {**authority, "profile": WORKLOAD_PROFILE, "expected_caller_arn": WORKLOAD_ARN,
+                    "refresh_broker_arn": f"arn:aws:lambda:ap-northeast-1:{ACCOUNT}:function:pals-release-cognito-refresh-policy:2"}
         script = """
 const assert = require("node:assert/strict");
 const { refreshDescriptor } = require(process.argv[1]);
@@ -348,6 +350,110 @@ for (const refresh_policy of [legacy, workload]) {
         for _ in range(50):
             p = I.new_password()
             self.assertTrue(len(p) == 48 and any(c.islower() for c in p) and any(c.isupper() for c in p) and any(c.isdigit() for c in p) and any(c in I.SYMBOLS for c in p))
+
+
+class BrokerTests(unittest.TestCase):
+    ARN = f"arn:aws:lambda:ap-northeast-1:{ACCOUNT}:function:fixture-issuer:3"
+    BINDING = dict(account_id=ACCOUNT, user_pool_id=POOL, client_id=CLIENT, username=USER, broker_expected_sub=SUB)
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "session.json"
+        self.environs = {"PALS_ISSUER_" + key.upper(): value for key, value in self.BINDING.items()}
+        self.context = SimpleNamespace(invoked_function_arn=self.ARN, function_version="3")
+        self.handler_aws = Aws()
+        self.handler_aws.idp = Mock(wraps=self.handler_aws.idp, spec=Idp)
+        self.handler_factory = Mock(return_value=self.handler_aws)
+        self.client = Mock()
+        self.client.sts.get_caller_identity.return_value = {"Account": ACCOUNT, "Arn": WORKLOAD_ARN}
+        self.client.function.invoke.side_effect = self.invoke
+        self.direct_factory = Mock(side_effect=AssertionError("Cognito client on invoking caller"))
+
+    def event(self, action):
+        return {"version": 1, "action": action, "binding_sha256": I.binding_sha256(SimpleNamespace(**self.BINDING))}
+
+    def run_handler(self, event):
+        return I.broker_handler(event, self.context, environ=self.environs, aws_factory=self.handler_factory)
+
+    def invoke(self, **kwargs):
+        self.assertEqual(set(kwargs), {"FunctionName", "InvocationType", "Payload"})
+        self.assertEqual((kwargs["FunctionName"], kwargs["InvocationType"]), (self.ARN, "RequestResponse"))
+        request = json.loads(kwargs["Payload"])
+        self.assertEqual(request, self.event(request["action"]))
+        reply = self.run_handler(request)
+        return {"StatusCode": 200, "ExecutedVersion": "3", "Payload": io.BytesIO(json.dumps(reply).encode())}
+
+    def run_cli(self, command, *, arn=None, sub=SUB, caller=WORKLOAD_ARGS):
+        args = [command, *ARGS, *caller, "--broker-function-arn", arn or self.ARN, "--broker-expected-sub", sub]
+        if command == "issue":
+            args.extend(["--out", str(self.path)])
+        out = io.StringIO()
+        status = I.main(args, out, aws_factory=self.direct_factory, broker_factory=lambda profile: self.client)
+        self.direct_factory.assert_not_called()
+        return status, json.loads(out.getvalue())
+
+    def test_round_trip_uses_only_fixed_subject_and_private_output(self):
+        self.assertEqual(self.run_cli("check"), (0, {"status": "ready", "user_enabled": False}))
+        status, reply = self.run_cli("issue")
+        self.assertEqual((status, reply.get("status")), (0, "issued"))
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        self.assertEqual(reply["sha256"], I.hashlib.sha256(self.path.read_bytes()).hexdigest())
+        self.assertNotIn("REFRESH-FIXTURE", json.dumps(reply))
+        self.assertEqual(self.run_cli("revoke"), (0, {"status": "revoked"}))
+        calls = [call for call in self.handler_aws.idp.mock_calls if call.kwargs.get("Username")]
+        self.assertEqual({call.kwargs['Username'] for call in calls}, {SUB})
+        self.handler_aws.idp.admin_enable_user.assert_called_once_with(UserPoolId=POOL, Username=SUB)
+        self.handler_aws.idp.admin_disable_user.assert_called_once_with(UserPoolId=POOL, Username=SUB)
+
+    def test_wrong_target_version_or_action_is_refused_before_aws(self):
+        for payload in ({**self.event("issue"), "username": "other@example.invalid"}, self.event("provision")):
+            self.assertEqual(self.run_handler(payload), {"status": "refused", "code": "invalid_arguments"})
+        self.assertEqual(self.run_handler({**self.event("revoke"), "binding_sha256": "1" * 64})["code"],
+                         "broker_binding_mismatch")
+        self.context.function_version = "2"
+        self.assertEqual(self.run_handler(self.event("revoke"))["code"], "broker_binding_mismatch")
+        self.handler_factory.assert_not_called()
+
+    def test_group_mfa_and_changed_subject_block_all_mutation(self):
+        idp = self.handler_aws.idp
+        user = idp.admin_get_user.return_value = Idp().user
+        user["UserAttributes"][1]["Value"] = "another-subject"
+        self.assertEqual(self.run_handler(self.event("issue"))["code"], "user_subject_mismatch")
+        user["UserAttributes"][1]["Value"] = SUB
+        user["PreferredMfaSetting"] = "SMS_MFA"
+        self.assertEqual(self.run_handler(self.event("revoke"))["code"], "user_has_mfa")
+        del user["PreferredMfaSetting"]
+        idp.admin_list_groups_for_user.return_value = {"Groups": [{"GroupName": "admin"}]}
+        self.assertEqual(self.run_handler(self.event("issue"))["code"], "user_is_grouped")
+        idp.admin_enable_user.assert_not_called()
+        idp.admin_set_user_password.assert_not_called()
+        idp.admin_disable_user.assert_not_called()
+
+    def test_failed_issue_revokes_and_active_subject_is_not_reissued(self):
+        self.handler_aws.public.over["fail"] = True
+        self.assertEqual(self.run_cli("issue"), (2, {"status": "refused", "code": "login_failed"}))
+        idp = self.handler_aws.idp
+        idp.admin_user_global_sign_out.assert_called_once_with(UserPoolId=POOL, Username=SUB)
+        idp.admin_disable_user.assert_called_once_with(UserPoolId=POOL, Username=SUB)
+        idp.admin_get_user.return_value = {**Idp().user, "Enabled": True}
+        self.assertEqual(self.run_cli("issue"), (2, {"status": "refused", "code": "user_already_enabled"}))
+        idp.admin_enable_user.assert_called_once()
+        self.assertFalse(self.path.exists())
+
+    def test_caller_alias_and_wrong_executed_version_fail_closed(self):
+        self.assertEqual(self.run_cli("check", arn=self.ARN.rsplit(":", 1)[0])[1]["code"], "invalid_arguments")
+        self.assertEqual(self.run_cli("check", arn=self.ARN[:-1] + "$LATEST")[1]["code"], "invalid_arguments")
+        self.assertEqual(self.run_cli("check", caller=[])[1]["code"], "invalid_arguments")
+        self.client.sts.get_caller_identity.return_value["Arn"] = WORKLOAD_ARN + "-wrong"
+        self.assertEqual(self.run_cli("issue")[1]["code"], "caller_arn_mismatch")
+        self.client.function.invoke.assert_not_called()
+        self.client.sts.get_caller_identity.return_value["Arn"] = WORKLOAD_ARN
+        self.client.function.invoke.side_effect = None
+        self.client.function.invoke.return_value = {"StatusCode": 200, "ExecutedVersion": "4", "Payload": io.BytesIO(b"{}")}
+        self.assertEqual(self.run_cli("issue")[1]["code"], "broker_response_invalid")
+        self.client.function.invoke.assert_called_once()
+        self.assertFalse(self.path.exists())
 
 
 if __name__ == "__main__":

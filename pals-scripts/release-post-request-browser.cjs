@@ -86,10 +86,14 @@ function refreshDescriptor(init, session) {
     && (device === undefined || typeof device === "string" && /^[A-Za-z0-9_-]{1,256}$/u.test(device)),
   "refresh_session_invalid");
   const descriptor = { region: authority.region, account_id: authority.account_id, user_pool_id: pool, client_id: client };
-  if (Object.hasOwn(authority, "profile") || Object.hasOwn(authority, "expected_caller_arn")) {
-    need(typeof authority.profile === "string" && typeof authority.expected_caller_arn === "string",
+  if (["profile", "expected_caller_arn", "refresh_broker_arn"].some(key => Object.hasOwn(authority, key))) {
+    const broker = typeof authority.refresh_broker_arn === "string"
+      && /^arn:aws:lambda:ap-northeast-1:([0-9]{12}):function:pals-release-cognito-refresh-policy:[1-9][0-9]{0,18}$/u.exec(authority.refresh_broker_arn);
+    need(typeof authority.profile === "string" && typeof authority.expected_caller_arn === "string"
+      && broker && broker[1] === authority.account_id,
       "refresh_authority_invalid");
-    Object.assign(descriptor, { profile: authority.profile, expected_caller_arn: authority.expected_caller_arn });
+    Object.assign(descriptor, { profile: authority.profile, expected_caller_arn: authority.expected_caller_arn,
+      refresh_broker_arn: authority.refresh_broker_arn });
   }
   return { public: descriptor, identity: { issuer: id.iss, sub: id.sub }, refresh, device };
 }

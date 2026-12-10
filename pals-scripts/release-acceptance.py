@@ -27,6 +27,13 @@ COMMIT = re.compile(r"[a-f0-9]{40}\Z")
 AWS_PROFILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 STS_CALLER = re.compile(r"arn:aws:sts::(?P<account>[0-9]{12}):assumed-role/[\w+=,.@-]{1,64}/[\w+=,.@-]{2,64}", re.ASCII)
 SSM_FIELDS = {"profile", "region", "account_id", "instance_id"}
+SSM_WORKLOAD_FIELDS = SSM_FIELDS | {"expected_caller_arn", "observer_document", "refresh_broker_arn"}
+SSM_OBSERVER_DOCUMENT = "PalsReleaseAcceptanceObserveV1"
+REFRESH_BROKER_ARN = re.compile(r"arn:aws:lambda:ap-northeast-1:(?P<account>[0-9]{12}):function:pals-release-cognito-refresh-policy:[1-9][0-9]{0,18}")
+SSM_OBSERVER_CONTAINERS = {
+    "api": "pals-private-api", "reconciler": "pals-private-reconciler", "web": "pals-private-web",
+    "proof": "pals-private-proof-worker", "assessment": "pals-private-assessment-worker", "verifier": "pals-private-verifier",
+}
 ROLES = {"api": "api", "reconciler": "api", "web": "web",
          "proof": "worker", "assessment": "worker", "verifier": "verifier"}
 HERE = Path(__file__).resolve().parent
@@ -113,6 +120,17 @@ def valid_aws_identity(profile, region, account, caller):
             and match is not None and match["account"] == account)
 
 
+def valid_observer_document(value, region, account):
+    return (isinstance(value, dict) and set(value) == {"arn", "version", "sha256"}
+            and value["arn"] == f"arn:aws:ssm:{region}:{account}:document/{SSM_OBSERVER_DOCUMENT}"
+            and value["version"] == "1" and isinstance(value["sha256"], str) and HEX.fullmatch(value["sha256"]) is not None)
+
+
+def valid_refresh_broker(value, account):
+    match = REFRESH_BROKER_ARN.fullmatch(value) if isinstance(value, str) else None
+    return match is not None and match["account"] == account
+
+
 def browser_refresh_policy(contract, *, guard=HERE / "release-cognito-refresh-policy.py"):
     """Only the production contract's consistent remote identity may authorize a refresh."""
     if contract["target"] != "production":
@@ -121,15 +139,18 @@ def browser_refresh_policy(contract, *, guard=HERE / "release-cognito-refresh-po
     if not any("ssm" in binding for binding in bindings):
         return None
     need(all("ssm" in binding for binding in bindings), "refresh_remote_identity_inconsistent")
-    identities = {(ssm["profile"], ssm["region"], ssm["account_id"], ssm.get("expected_caller_arn"))
+    need(all("refresh_broker_arn" not in ssm or valid_refresh_broker(ssm["refresh_broker_arn"], ssm["account_id"])
+             for ssm in (binding["ssm"] for binding in bindings)), "refresh_broker_invalid")
+    identities = {(ssm["profile"], ssm["region"], ssm["account_id"], ssm.get("expected_caller_arn"), ssm.get("refresh_broker_arn"))
                   for ssm in (binding["ssm"] for binding in bindings)}
     need(len(identities) == 1, "refresh_remote_identity_inconsistent")
-    profile, region, account, caller = identities.pop()
+    profile, region, account, caller, broker = identities.pop()
     need(valid_aws_identity(profile, region, account, caller), "refresh_remote_identity_invalid")
+    need((caller is None) == (broker is None), "refresh_broker_invalid")
     result = {"python": sys.executable, "guard": str(guard),
               "region": region, "account_id": account}
     if caller is not None:
-        result.update(profile=profile, expected_caller_arn=caller)
+        result.update(profile=profile, expected_caller_arn=caller, refresh_broker_arn=broker)
     return result
 
 
@@ -167,11 +188,15 @@ def validate_contract(value):
              "runtime_binding_invalid")
         if "ssm" in binding:
             ssm = binding["ssm"]
-            need(isinstance(ssm, dict) and set(ssm) in (SSM_FIELDS, SSM_FIELDS | {"expected_caller_arn"})
+            need(isinstance(ssm, dict) and set(ssm) in (SSM_FIELDS, SSM_WORKLOAD_FIELDS)
                  and ("expected_caller_arn" not in ssm or isinstance(ssm["expected_caller_arn"], str))
                  and valid_aws_identity(ssm["profile"], ssm["region"], ssm["account_id"], ssm.get("expected_caller_arn"))
                  and isinstance(ssm["instance_id"], str) and re.fullmatch(r"i-[a-f0-9]{8,17}", ssm["instance_id"]),
                  "ssm_target_invalid")
+            if "observer_document" in ssm:
+                need(valid_observer_document(ssm["observer_document"], ssm["region"], ssm["account_id"])
+                     and binding["container"] == SSM_OBSERVER_CONTAINERS[role], "ssm_observer_document_invalid")
+                need(valid_refresh_broker(ssm["refresh_broker_arn"], ssm["account_id"]), "refresh_broker_invalid")
         else:
             need(isinstance(binding["endpoint_sha256"], str) and HEX.fullmatch(binding["endpoint_sha256"])
                  and isinstance(binding["context"], str)
@@ -179,6 +204,8 @@ def validate_contract(value):
     if any("expected_caller_arn" in binding.get("ssm", {}) for binding in runtime.values()):
         authority = browser_refresh_policy(value)
         need(authority is not None, "workload_requires_production_ssm")
+        need(len({binding["ssm"]["observer_document"]["sha256"] for binding in runtime.values()}) == 1,
+             "ssm_observer_document_differs_between_roles")
         need(value["auth_origin"] == f"https://cognito-idp.{authority['region']}.amazonaws.com",
              "workload_requires_cognito_guard")
     request = value["request"]
@@ -321,18 +348,37 @@ def aws_read(binding, arguments, *, invocation_not_ready=False):
     return json.loads(result.stdout)
 
 
-def ssm_observe(binding, *, account_id, asset_path=None):
+def ssm_observe(binding, *, account_id, role=None, asset_path=None):
     config = binding["ssm"]
     need(config["account_id"] == account_id, "ssm_manifest_account_differs")
+    if set(config) == SSM_FIELDS:
+        program = base64.b64encode(remote_program(binding["container"], asset_path).encode()).decode()
+        shell = "/usr/bin/python3.12 -I -c \"import base64;exec(compile(base64.b64decode('" + program + "'),'release-acceptance-observer','exec'))\""
+        transport = ["--document-name", "AWS-RunShellScript",
+                     "--parameters", json.dumps({"commands": [shell], "executionTimeout": ["70"]})]
+    else:
+        need(set(config) == SSM_WORKLOAD_FIELDS and isinstance(config["expected_caller_arn"], str)
+             and valid_aws_identity(config["profile"], config["region"], account_id, config["expected_caller_arn"])
+             and valid_observer_document(config["observer_document"], config["region"], account_id),
+             "ssm_observer_document_invalid")
+        need(role in SSM_OBSERVER_CONTAINERS and binding["container"] == SSM_OBSERVER_CONTAINERS[role],
+             "ssm_observer_role_invalid")
+        selector = "none"
+        if asset_path is not None:
+            need(role == "web" and isinstance(asset_path, str)
+                 and re.fullmatch(r"/_next/static/[A-Za-z0-9_./@()+\[\]-]+[.](js|css)", asset_path)
+                 and ".." not in asset_path, "remote_asset_path_invalid")
+            selector = digest(asset_path.encode())
+        ref = config["observer_document"]
+        transport = ["--document-name", ref["arn"], "--document-version", ref["version"],
+                     "--document-hash", ref["sha256"], "--document-hash-type", "Sha256",
+                     "--parameters", json.dumps({"Role": [role], "AssetKey": [selector]})]
     actual = aws_read(binding, ["sts", "get-caller-identity"])
     need(actual.get("Account") == account_id, "ssm_caller_account_differs")
     if "expected_caller_arn" in config:
         need(actual.get("Arn") == config["expected_caller_arn"], "ssm_caller_arn_differs")
-    program = base64.b64encode(remote_program(binding["container"], asset_path).encode()).decode()
-    shell = "/usr/bin/python3.12 -I -c \"import base64;exec(compile(base64.b64decode('" + program + "'),'release-acceptance-observer','exec'))\""
     request = aws_read(binding, ["ssm", "send-command", "--instance-ids", config["instance_id"],
-                                  "--document-name", "AWS-RunShellScript", "--timeout-seconds", "90",
-                                  "--parameters", json.dumps({"commands": [shell], "executionTimeout": ["70"]})])
+                                 "--timeout-seconds", "90", *transport])
     command_id = request.get("Command", {}).get("CommandId")
     need(isinstance(command_id, str) and str(UUID(command_id)) == command_id, "ssm_command_identity_invalid")
     deadline = time.monotonic() + 100
@@ -364,7 +410,7 @@ def inspect_runtime(contract, manifest):
     for role, image_role in ROLES.items():
         binding = contract["runtime"][role]
         if "ssm" in binding:
-            data = ssm_observe(binding, account_id=manifest["aws_account_id"])
+            data = ssm_observe(binding, account_id=manifest["aws_account_id"], role=role)
         else:
             data = local_observe(binding, contexts)
         state = data["state"]
@@ -428,7 +474,7 @@ def verify_web_assets(contract, observation):
              and ".." not in item["path"], "served_web_asset_invalid")
         if "ssm" in web:
             manifest = document(private_file(contract["manifest"]["path"]))
-            actual = ssm_observe(web, account_id=manifest["aws_account_id"], asset_path=item["path"])["sha256"]
+            actual = ssm_observe(web, account_id=manifest["aws_account_id"], role="web", asset_path=item["path"])["sha256"]
         else:
             actual = command(["docker", "--context", web["context"], "exec", web["container"], "node", "-e", code,
                               item["path"].removeprefix("/_next/static/")]).decode()

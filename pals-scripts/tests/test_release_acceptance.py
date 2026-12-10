@@ -156,15 +156,31 @@ class SSMTransportContracts(unittest.TestCase):
     def test_workload_requires_exact_caller_and_consistent_production_ssm_roles(self):
         account = "000000000001"
         caller = f"arn:aws:sts::{account}:assumed-role/AcceptanceObserver/release-runner"
+        broker = f"arn:aws:lambda:ap-northeast-1:{account}:function:pals-release-cognito-refresh-policy:2"
         value = contract()
         value.update(phase="post_deployment", target="production",
                      auth_origin="https://cognito-idp.ap-northeast-1.amazonaws.com")
+        ref = {"arn": f"arn:aws:ssm:ap-northeast-1:{account}:document/PalsReleaseAcceptanceObserveV1",
+               "version": "1", "sha256": "a" * 64}
         for role in gate.ROLES:
             value["runtime"][role] = self.binding()
-            value["runtime"][role]["ssm"].update(profile="pals-acceptance-workload", expected_caller_arn=caller)
+            value["runtime"][role]["container"] = gate.SSM_OBSERVER_CONTAINERS[role]
+            value["runtime"][role]["ssm"].update(profile="pals-acceptance-workload", expected_caller_arn=caller,
+                                                 observer_document=dict(ref), refresh_broker_arn=broker)
         gate.validate_contract(value)
         self.assertEqual(gate.browser_refresh_policy(value)["profile"], "pals-acceptance-workload")
         self.assertEqual(gate.browser_refresh_policy(value)["expected_caller_arn"], caller)
+        self.assertEqual(gate.browser_refresh_policy(value)["refresh_broker_arn"], broker)
+        for bad in (None, broker[:-1] + "$LATEST", broker.replace(account, "000000000002"),
+                    broker.replace("cognito-refresh-policy", "acceptance-issuer")):
+            invalid = copy.deepcopy(value)
+            invalid["runtime"]["api"]["ssm"]["refresh_broker_arn"] = bad
+            with self.assertRaisesRegex(gate.Refusal, "refresh_broker_invalid"):
+                gate.validate_contract(invalid)
+        inconsistent = copy.deepcopy(value)
+        inconsistent["runtime"]["api"]["ssm"]["refresh_broker_arn"] = broker[:-1] + "3"
+        with self.assertRaisesRegex(gate.Refusal, "refresh_remote_identity_inconsistent"):
+            gate.validate_contract(inconsistent)
         for profile, arn in (("--option", caller), ("a" * 65, caller), ("pals-acceptance-workload", None),
                              ("pals-acceptance-workload", caller.replace(account, "000000000002"))):
             with self.subTest(profile=profile, arn=arn):
@@ -183,6 +199,17 @@ class SSMTransportContracts(unittest.TestCase):
             gate.validate_contract({**value, "target": "staging"})
         with self.assertRaisesRegex(gate.Refusal, "workload_requires_cognito_guard"):
             gate.validate_contract({**value, "auth_origin": None})
+        for change in ({"arn": ref["arn"].replace(account, "000000000002")}, {"version": "$LATEST"},
+                       {"sha256": "invalid"}, {"extra": "unrecognized"}):
+            with self.subTest(change=change):
+                invalid = copy.deepcopy(value)
+                invalid["runtime"]["api"]["ssm"]["observer_document"].update(change)
+                with self.assertRaisesRegex(gate.Refusal, "ssm_observer_document_invalid"):
+                    gate.validate_contract(invalid)
+        inconsistent = copy.deepcopy(value)
+        inconsistent["runtime"]["api"]["ssm"]["observer_document"]["sha256"] = "b" * 64
+        with self.assertRaisesRegex(gate.Refusal, "ssm_observer_document_differs_between_roles"):
+            gate.validate_contract(inconsistent)
 
         binding = value["runtime"]["api"]
         for actual_arn in (None, caller + "-other", caller.replace("AcceptanceObserver", "OtherRole")):
@@ -190,12 +217,41 @@ class SSMTransportContracts(unittest.TestCase):
                 gate, "aws_read", return_value={"Account": account, "Arn": actual_arn},
             ) as aws:
                 with self.assertRaisesRegex(gate.Refusal, "ssm_caller_arn_differs"):
-                    gate.ssm_observe(binding, account_id=account)
+                    gate.ssm_observe(binding, account_id=account, role="api")
                 aws.assert_called_once_with(binding, ["sts", "get-caller-identity"])
-        with patch.object(gate, "aws_read", side_effect=[{"Account": account, "Arn": caller}, {}]) as aws:
-            with self.assertRaisesRegex(gate.Refusal, "ssm_command_identity_invalid"):
-                gate.ssm_observe(binding, account_id=account)
-            self.assertEqual(aws.call_args.args[1][:2], ["ssm", "send-command"])
+        with patch.object(gate, "aws_read") as aws:
+            del binding["ssm"]["observer_document"]
+            with self.assertRaisesRegex(gate.Refusal, "ssm_observer_document_invalid"):
+                gate.ssm_observe(binding, account_id=account, role="api")
+            aws.assert_not_called()
+
+        web = value["runtime"]["web"]
+        with patch.object(gate, "aws_read") as aws:
+            with self.assertRaisesRegex(gate.Refusal, "ssm_observer_role_invalid"):
+                gate.ssm_observe(web, account_id=account, role="api")
+            with self.assertRaisesRegex(gate.Refusal, "remote_asset_path_invalid"):
+                gate.ssm_observe(web, account_id=account, role="web", asset_path="/_next/static/../../credentials.js")
+            aws.assert_not_called()
+        identifier = "c7512219-d918-4a67-b823-a78ac71e7bb8"
+        asset = "/_next/static/chunks/[runtime].js"
+        for path, result, selector in (
+            (None, gate.sanitize_runtime(*self.metadata()), "none"),
+            (asset, {"schema_version": "pals.release-web-asset.v1", "sha256": "f" * 64}, gate.digest(asset.encode())),
+        ):
+            response = {"Status": "Success", "ResponseCode": 0, "CommandId": identifier,
+                        "InstanceId": web["ssm"]["instance_id"], "StandardErrorContent": "",
+                        "StandardOutputContent": json.dumps(result)}
+            with self.subTest(path=path), patch.object(gate, "remote_program") as legacy, patch.object(
+                gate, "aws_read", side_effect=[{"Account": account, "Arn": caller}, {"Command": {"CommandId": identifier}}, response],
+            ) as aws, patch.object(gate.time, "sleep"):
+                self.assertEqual(gate.ssm_observe(web, account_id=account, role="web", asset_path=path), result)
+                legacy.assert_not_called()
+                sent = aws.call_args_list[1].args[1]
+                self.assertEqual(sent[:-1], ["ssm", "send-command", "--instance-ids", web["ssm"]["instance_id"],
+                                             "--timeout-seconds", "90", "--document-name", ref["arn"],
+                                             "--document-version", ref["version"], "--document-hash", ref["sha256"],
+                                             "--document-hash-type", "Sha256", "--parameters"])
+                self.assertEqual(json.loads(sent[-1]), {"Role": ["web"], "AssetKey": [selector]})
 
     def test_remote_sanitizer_never_returns_secrets_full_env_config_or_errors(self):
         container, image = self.metadata()
