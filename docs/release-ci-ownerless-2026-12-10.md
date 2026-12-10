@@ -90,6 +90,8 @@ Infraの `57b10d5` はMac miniの回帰4件と必須チェックを通過した�
 
 署名前の下書き計画とホスト確認を自動化した。期限切れの観測は取り直し、ホストの拒否や読み取り失敗があれば署名前に止まる。取り込み後の回帰を確認し、本番IAMの既存3ロールに固定ワークフローの参照4件を追加した。役割ごとの新旧の参照をAWSから読み戻した。新しい経路での候補署名と切替は未実施。[配備管理 #13](https://github.com/AtsushiHosaka/pals-release-ops/pull/13) [設定の確認](https://github.com/AtsushiHosaka/pals/issues/596#issuecomment-7599592569)
 
+オーナー取得と中止に使う固定SSM文書5件を本番に公開し、各文書の番号と本文を照合した。中止専用の3ロールとP-256鍵も、操作権限を付ける前の状態で読み戻した。現行の配備ロールで12通りの対象と操作を権限シミュレーションにかけ、全件が拒否された。文書の起動と、通常配備・復旧を組み合わせた排他試験は未実施。[公開と照合の記録](https://github.com/AtsushiHosaka/pals/issues/596#issuecomment-7600220144)
+
 ## seq44の変更候補
 
 稼働中のAPIを起点に、レビュー済みの接続プール変更だけを3ファイルに取り込んだ。緊急時は `PALS_DB_POOL_ENABLED=false` で従来の接続方式へ戻せる。Mac miniの必須API回帰は候補コミット `bb2c682` で3分11秒、変更前の基準コミット `e521733` で3分17秒。どちらもジョブの開始から終了までの時間で、キュー待ちや本番での配備時間は含まない。[候補PR](https://github.com/AtsushiHosaka/pals-api/pull/171) [候補CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526893395) [基準CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526566137)
