@@ -24,6 +24,16 @@ Mac miniのSTS検証専用ランナーで、GitHub OIDCから有効期間7,200�
 
 初回の構築ではAWS CLIをランナーのユーザーが実行できず、1回止まった。権限を直した後も、GitHubが実行ごとに異なる認証の配信先を返し、固定したホスト名の検査で2回止まった。署名の検証と用途の照合を保ち、GitHubの配信用ホストを照合するよう改めた。[初期試行](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48516229169) [配信先の診断](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48517464490)
 
+## 配備実行環境と本番の読み取り
+
+Mac miniの配備専用VMで、専用の非管理者ユーザー、ホストのファイル共有なし、承認ファイルの書き込み禁止、固定AWS資格なしをGitHub Actionsで確認した。ジョブの開始から終了までは7秒。最初の試行は登録されていないラベルを要求したため待機し、ラベルを直して再実行した。[成功ログ](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48526774082/job/149083473061)
+
+本番の固定SSM文書を版とSHA-256まで指定し、APIと証明ワーカーの2件で稼働情報の取り出しを確認した。読み取り専用のCognito確認関数では、承認した公開クライアントの更新条件を正しく判定し、呼び出し側でクライアント指定を追加すると拒否した。観測と確認関数の試験には既存の管理権限を使用した。配備用の権限での実行と本番トラフィック切替は未検証。
+
+## seq44の変更候補
+
+稼働中のAPIを起点に、レビュー済みの接続プール変更だけを3ファイルに取り込んだ。緊急時は `PALS_DB_POOL_ENABLED=false` で従来の接続方式へ戻せる。Mac miniの必須API回帰は候補コミット `bb2c682` で3分11秒、変更前の基準コミット `e521733` で3分17秒。どちらもジョブの開始から終了までの時間で、キュー待ちや本番での配備時間は含まない。[候補PR](https://github.com/AtsushiHosaka/pals-api/pull/171) [候補CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526893395) [基準CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526566137)
+
 ## 過去の停止を延ばした箇所
 
 前の切替記録では、通知抑制の開始からDBの切替許可まで195秒だった。その直後の観測失敗で手順が止まり、前進修復を始めた後も各操作の前に本番状態を読み直した。接続先の再登録が終わったのは通知抑制の開始から1,709秒後だった。受入リクエストは再登録より後に送っている。今回のセッション自動化は人の待ち時間を減らす。停止時間の短縮は、切替の復旧経路を別に測って判定する。[切替停止の原因記録](https://github.com/AtsushiHosaka/pals/issues/564)
