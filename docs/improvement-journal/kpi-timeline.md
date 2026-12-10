@@ -340,3 +340,7 @@
 | 2026-12-10 | 固定Cognito関数の読み取りを確認 | 正しい要求を許可し、対象の上書きを拒否。2/2件 | [更新条件](entries/2026-12-10-prod-release-fixed-refresh.md) |
 | 2026-12-10 | seq44 APIの基準CI | Mac miniで1/1件、197秒。キュー待ちは含まない | [基準CI](entries/2026-12-10-seq44-api-baseline-ci.md) |
 | 2026-12-10 | seq44 API接続プール候補のCI | Mac miniで1/1件、191秒。実配備は未実施 | [候補CI](entries/2026-12-10-seq44-api-pool-ci.md) |
+| 2026-12-10 | 配備専用VMから本番STSを取得・更新 | 1/1件、310秒。初回トークンの失効待ちを含む | [本番STS](entries/2026-12-10-prod-release-vm-sts.md) |
+| 2026-12-10 | 配備VMの初回Chromium起動 | 0/1件。作業ディレクトリへのアクセスを拒否 | [初回の停止](entries/2026-12-10-prod-release-vm-browser-refusal.md) |
+| 2026-12-10 | 専用の作業場所でChromiumを起動 | 1/1件。ローカルの確認ページを読み込み | [再実行](entries/2026-12-10-prod-release-vm-browser-smoke.md) |
+| 2026-12-10 | 受入専用アカウントの作成前照合 | 本番Cognitoの読み取り1/1件。予定したアカウントの不存在を確認 | [作成前照合](entries/2026-12-10-acceptance-provision-dry-run.md) |
