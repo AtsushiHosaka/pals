@@ -157,7 +157,10 @@ class IssuerTests(unittest.TestCase):
         self.assertNotIn(aws.idp.passwords[0], raw)
 
     def test_the_file_satisfies_the_real_consumers(self):
-        self.run_cli("issue", Aws(), ["--out", self.out])
+        aws = Aws()
+        aws.arn = WORKLOAD_ARN
+        status, printed = self.run_cli("issue", aws, [*WORKLOAD_ARGS, "--out", self.out])
+        self.assertEqual(status, 0, printed)
         # (1) the gate's session_facts rules (pals-infra release_gate_collect.py)
         storage = json.loads(Path(self.out).read_bytes())["session_storage"]
         refresh = [k for k in storage if k.endswith(".refreshToken")]
@@ -167,12 +170,27 @@ class IssuerTests(unittest.TestCase):
         # (2) the acceptance browser's seed descriptor (pals-scripts release-post-request-browser.cjs)
         node = shutil.which("node")
         self.assertIsNotNone(node, "node is required: a skipped consumer check is not evidence")
-        script = ("const h=require(process.argv[1]);const s=JSON.parse(require('fs').readFileSync(process.argv[2],'utf8'));"
-                  "const d=h.refreshDescriptor({auth_origin:'https://cognito-idp.ap-northeast-1.amazonaws.com',"
-                  f"refresh_policy:{{region:'ap-northeast-1',account_id:'{ACCOUNT}'}}}},s);"
-                  "if(d.public.client_id!==%r||d.public.user_pool_id!==%r||!d.refresh)process.exit(3)" % (CLIENT, POOL))
-        result = subprocess.run([node, "-e", script, str(HERE / "release-post-request-browser.cjs"), self.out],
-                                capture_output=True, text=True, timeout=30)
+        authority = {"region": I.REGION, "account_id": ACCOUNT}
+        workload = {**authority, "profile": WORKLOAD_PROFILE, "expected_caller_arn": WORKLOAD_ARN}
+        script = """
+const assert = require("node:assert/strict");
+const { refreshDescriptor } = require(process.argv[1]);
+const session = JSON.parse(require("node:fs").readFileSync(process.argv[2], "utf8"));
+const [legacy, workload, client_id, user_pool_id] = JSON.parse(process.argv[3]);
+for (const refresh_policy of [legacy, workload]) {
+  const descriptor = refreshDescriptor({
+    auth_origin: "https://cognito-idp.ap-northeast-1.amazonaws.com",
+    refresh_policy,
+  }, session);
+  assert.deepEqual(descriptor.public, { ...refresh_policy, client_id, user_pool_id });
+  assert.ok(descriptor.refresh);
+}
+"""
+        result = subprocess.run(
+            [node, "-e", script, str(HERE / "release-post-request-browser.cjs"), self.out,
+             json.dumps([authority, workload, CLIENT, POOL])],
+            capture_output=True, text=True, timeout=30,
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_refusals_write_nothing(self):

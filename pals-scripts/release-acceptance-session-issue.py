@@ -3,10 +3,8 @@
 
 A release operator uses the production AWS SSO profile (pals-prod-member) by default.
 A reviewed workload may select a named AWS profile and pin its exact STS assumed-role ARN.
-The operator or workload mints a session for ONE dedicated, non-admin acceptance user in the
-exact format the release gate and the acceptance browser already consume
-(`pals.acceptance-session.v1`). Nothing in the web app, the API, the Cognito app
-client or the release tooling changes.
+The operator or workload mints a `pals.acceptance-session.v1` session for one
+dedicated, non-admin user. The production acceptance runner consumes this private file.
 
 How: the pool's public app client already allows USER_PASSWORD_AUTH. The operator
 sets a fresh random permanent password for the acceptance user (AdminSetUserPassword),
@@ -20,9 +18,8 @@ Commands (all print one JSON line with fixed codes only; no token, password or c
   revoke     mutate: global sign-out, rotate password, disable user
   provision  one-time creation of the acceptance user. Dry run unless --apply.
 
-Production use of `provision`, `issue` and `revoke` requires the owner's separate approval
-(see docs/release-acceptance-session-issuer.md). The tests use fake SDK clients only and
-are not evidence about live Cognito.
+Production writes use the approved provisioning or release procedure. The tests use
+simulated SDK responses.
 """
 from __future__ import annotations
 
@@ -48,7 +45,7 @@ ASSUMED_ROLE_ARN = re.compile(
 SCHEMA = "pals.acceptance-session.v1"
 ORIGIN = "https://palschat.site"
 SYMBOLS = "!#$%&*+-=?@^_~"
-MIN_REMAINING_S = 300           # sanity only: production issues 15-minute id and 30-minute access tokens; the gate and capture rely on the refresh token (1 day)
+MIN_REMAINING_S = 300           # The issued ID and access tokens must have at least five minutes remaining.
 CODES = frozenset({
     "invalid_arguments", "aws_unavailable", "caller_account_mismatch", "caller_arn_mismatch", "client_response_invalid",
     "client_identity_mismatch", "client_secret_present", "refresh_rotation_not_disabled",
