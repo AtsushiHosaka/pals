@@ -18,8 +18,11 @@ REGION = "ap-northeast-1"
 PROFILE = "pals-prod-member"
 MAX_INPUT_BYTES = 4096
 FIELDS = frozenset({"region", "account_id", "user_pool_id", "client_id"})
+WORKLOAD_FIELDS = FIELDS | {"profile", "expected_caller_arn"}
+AWS_PROFILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+STS_CALLER = re.compile(r"arn:aws:sts::(?P<account>[0-9]{12}):assumed-role/[\w+=,.@-]{1,64}/[\w+=,.@-]{2,64}", re.ASCII)
 CODES = frozenset({
-    "invalid_descriptor", "aws_unavailable", "caller_account_mismatch",
+    "invalid_descriptor", "aws_unavailable", "caller_account_mismatch", "caller_arn_mismatch",
     "client_response_invalid", "client_identity_mismatch", "client_secret_present",
     "refresh_rotation_not_disabled", "refresh_auth_flow_unavailable",
 })
@@ -49,13 +52,17 @@ def _quiet_sdk():
 
 
 def validate_descriptor(value):
-    if (type(value) is not dict or set(value) != FIELDS
+    if (type(value) is not dict or set(value) not in (FIELDS, WORKLOAD_FIELDS)
             or any(type(item) is not str for item in value.values())
             or value["region"] != REGION
             or re.fullmatch(r"[0-9]{12}", value["account_id"]) is None
             or re.fullmatch(re.escape(REGION) + r"_[A-Za-z0-9]{1,64}", value["user_pool_id"]) is None
             or re.fullmatch(r"[A-Za-z0-9]{1,128}", value["client_id"]) is None):
         raise Refusal("invalid_descriptor")
+    if "profile" in value:
+        caller = STS_CALLER.fullmatch(value["expected_caller_arn"])
+        if not AWS_PROFILE.fullmatch(value["profile"]) or not caller or caller["account"] != value["account_id"]:
+            raise Refusal("invalid_descriptor")
     return value
 
 
@@ -94,10 +101,12 @@ def require_policy(descriptor, *, session_factory=None, config_factory=None):
                 retries={"total_max_attempts": 1, "mode": "standard"},
                 ignore_configured_endpoint_urls=True,
             )
-            session = session_factory(profile_name=PROFILE, region_name=REGION)
+            session = session_factory(profile_name=descriptor.get("profile", PROFILE), region_name=REGION)
             identity = session.client("sts", config=config).get_caller_identity()
             if type(identity) is not dict or identity.get("Account") != descriptor["account_id"]:
                 raise Refusal("caller_account_mismatch")
+            if "expected_caller_arn" in descriptor and identity.get("Arn") != descriptor["expected_caller_arn"]:
+                raise Refusal("caller_arn_mismatch")
             response = session.client("cognito-idp", config=config).describe_user_pool_client(
                 UserPoolId=descriptor["user_pool_id"], ClientId=descriptor["client_id"],
             )

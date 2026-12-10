@@ -72,8 +72,13 @@ def live_transport(**options: Any) -> "Transport":
     spec = importlib.util.spec_from_file_location("release_post_request_transport", LIVE_ADAPTER_FILES[0])
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    acceptance = _load_acceptance()
+    try:
+        authority = acceptance.browser_refresh_policy(options["contract"], guard=REFRESH_POLICY_FILE)
+    except acceptance.Refusal as error:
+        raise Refusal(str(error)) from None
     return module.LiveTransport(refusal=Refusal, helper=LIVE_ADAPTER_FILES[1],
-                                refresh_policy=REFRESH_POLICY_FILE, **options)
+                                refresh_policy=authority, **options)
 
 
 def idempotency_key(candidate_sha256: str, scenario_id: str, cycle_id: str) -> str:

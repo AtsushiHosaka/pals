@@ -24,6 +24,9 @@ from uuid import UUID, uuid4
 SCHEMA = "pals.release-acceptance.v1"
 HEX = re.compile(r"[a-f0-9]{64}\Z")
 COMMIT = re.compile(r"[a-f0-9]{40}\Z")
+AWS_PROFILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+STS_CALLER = re.compile(r"arn:aws:sts::(?P<account>[0-9]{12}):assumed-role/[\w+=,.@-]{1,64}/[\w+=,.@-]{2,64}", re.ASCII)
+SSM_FIELDS = {"profile", "region", "account_id", "instance_id"}
 ROLES = {"api": "api", "reconciler": "api", "web": "web",
          "proof": "worker", "assessment": "worker", "verifier": "verifier"}
 HERE = Path(__file__).resolve().parent
@@ -99,7 +102,18 @@ def runner_fingerprint():
                                        HERE / "release-post-request-browser.cjs", HERE / "release-cognito-refresh-policy.py")))
 
 
-def browser_refresh_policy(contract):
+def valid_aws_identity(profile, region, account, caller):
+    if (region != "ap-northeast-1" or not isinstance(account, str)
+            or re.fullmatch(r"[0-9]{12}", account) is None):
+        return False
+    if caller is None:
+        return profile == "pals-prod-member"
+    match = STS_CALLER.fullmatch(caller) if isinstance(caller, str) else None
+    return (isinstance(profile, str) and AWS_PROFILE.fullmatch(profile) is not None
+            and match is not None and match["account"] == account)
+
+
+def browser_refresh_policy(contract, *, guard=HERE / "release-cognito-refresh-policy.py"):
     """Only the production contract's consistent remote identity may authorize a refresh."""
     if contract["target"] != "production":
         return None
@@ -107,14 +121,16 @@ def browser_refresh_policy(contract):
     if not any("ssm" in binding for binding in bindings):
         return None
     need(all("ssm" in binding for binding in bindings), "refresh_remote_identity_inconsistent")
-    identities = {(binding["ssm"]["profile"], binding["ssm"]["region"], binding["ssm"]["account_id"])
-                  for binding in bindings}
+    identities = {(ssm["profile"], ssm["region"], ssm["account_id"], ssm.get("expected_caller_arn"))
+                  for ssm in (binding["ssm"] for binding in bindings)}
     need(len(identities) == 1, "refresh_remote_identity_inconsistent")
-    profile, region, account = identities.pop()
-    need(profile == "pals-prod-member" and region == "ap-northeast-1"
-         and isinstance(account, str) and re.fullmatch(r"[0-9]{12}", account), "refresh_remote_identity_invalid")
-    return {"python": sys.executable, "guard": str(HERE / "release-cognito-refresh-policy.py"),
-            "region": region, "account_id": account}
+    profile, region, account, caller = identities.pop()
+    need(valid_aws_identity(profile, region, account, caller), "refresh_remote_identity_invalid")
+    result = {"python": sys.executable, "guard": str(guard),
+              "region": region, "account_id": account}
+    if caller is not None:
+        result.update(profile=profile, expected_caller_arn=caller)
+    return result
 
 
 def validate_contract(value):
@@ -151,15 +167,20 @@ def validate_contract(value):
              "runtime_binding_invalid")
         if "ssm" in binding:
             ssm = binding["ssm"]
-            need(set(ssm) == {"profile", "region", "account_id", "instance_id"}
-                 and ssm["profile"] == "pals-prod-member" and ssm["region"] == "ap-northeast-1"
-                 and isinstance(ssm["account_id"], str) and re.fullmatch(r"[0-9]{12}", ssm["account_id"])
+            need(isinstance(ssm, dict) and set(ssm) in (SSM_FIELDS, SSM_FIELDS | {"expected_caller_arn"})
+                 and ("expected_caller_arn" not in ssm or isinstance(ssm["expected_caller_arn"], str))
+                 and valid_aws_identity(ssm["profile"], ssm["region"], ssm["account_id"], ssm.get("expected_caller_arn"))
                  and isinstance(ssm["instance_id"], str) and re.fullmatch(r"i-[a-f0-9]{8,17}", ssm["instance_id"]),
                  "ssm_target_invalid")
         else:
             need(isinstance(binding["endpoint_sha256"], str) and HEX.fullmatch(binding["endpoint_sha256"])
                  and isinstance(binding["context"], str)
                  and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", binding["context"]), "docker_target_invalid")
+    if any("expected_caller_arn" in binding.get("ssm", {}) for binding in runtime.values()):
+        authority = browser_refresh_policy(value)
+        need(authority is not None, "workload_requires_production_ssm")
+        need(value["auth_origin"] == f"https://cognito-idp.{authority['region']}.amazonaws.com",
+             "workload_requires_cognito_guard")
     request = value["request"]
     need(set(request) == {"id", "chat_id", "generation_model", "reasoning_effort", "output_language",
                           "required_conclusion_text", "required_conclusion_math"}, "request_contract_invalid")
@@ -305,6 +326,8 @@ def ssm_observe(binding, *, account_id, asset_path=None):
     need(config["account_id"] == account_id, "ssm_manifest_account_differs")
     actual = aws_read(binding, ["sts", "get-caller-identity"])
     need(actual.get("Account") == account_id, "ssm_caller_account_differs")
+    if "expected_caller_arn" in config:
+        need(actual.get("Arn") == config["expected_caller_arn"], "ssm_caller_arn_differs")
     program = base64.b64encode(remote_program(binding["container"], asset_path).encode()).decode()
     shell = "/usr/bin/python3.12 -I -c \"import base64;exec(compile(base64.b64decode('" + program + "'),'release-acceptance-observer','exec'))\""
     request = aws_read(binding, ["ssm", "send-command", "--instance-ids", config["instance_id"],
@@ -447,10 +470,29 @@ def browser_capture(payload, timeout):
                 process.communicate(timeout=5)
 
 
+def precheck(path, contract_sha256, candidate_sha256):
+    raw = private_file(path)
+    need(digest(raw) == contract_sha256, "acceptance_contract_changed")
+    contract = validate_contract(document(raw))
+    need(contract["phase"] == "post_deployment" and contract["target"] == "production",
+         "precheck_requires_post_deployment_production")
+    need(contract["manifest"]["sha256"] == candidate_sha256, "candidate_manifest_changed")
+    browser_refresh_policy(contract)
+    manifest = verify_manifest(contract)
+    inspect_runtime(contract, manifest)
+    need(digest(private_file(path)) == contract_sha256 and runner_fingerprint() == contract["runner_sha256"],
+         "acceptance_inputs_changed")
+    verify_manifest(contract)
+    return {"schema_version": SCHEMA, "state": "runtime_verified",
+            "contract_sha256": contract_sha256, "manifest_sha256": candidate_sha256}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("fingerprint", "run", "status"))
+    parser.add_argument("operation", choices=("fingerprint", "precheck", "run", "status"))
     parser.add_argument("--contract", type=Path)
+    parser.add_argument("--contract-sha256")
+    parser.add_argument("--candidate-sha256")
     parser.add_argument("--session", type=Path)
     parser.add_argument("--state-dir", type=Path)
     parser.add_argument("--request-id")
@@ -458,6 +500,18 @@ def main():
     args = parser.parse_args()
     if args.operation == "fingerprint":
         print(runner_fingerprint()); return 0
+    if args.operation == "precheck":
+        try:
+            need(args.contract and args.contract_sha256 and HEX.fullmatch(args.contract_sha256)
+                 and args.candidate_sha256 and HEX.fullmatch(args.candidate_sha256),
+                 "precheck_requires_exact_contract_and_candidate")
+            result = precheck(args.contract, args.contract_sha256, args.candidate_sha256)
+        except Refusal as error:
+            print(json.dumps({"schema_version": SCHEMA, "state": "blocked", "code": str(error)}))
+            return 1
+        print(json.dumps(result))
+        return 0
+    need(args.contract_sha256 is None and args.candidate_sha256 is None, "precheck_hashes_require_precheck")
     need(args.contract and args.state_dir, "contract_and_protected_state_required")
     root = args.state_dir
     root.mkdir(mode=0o700, parents=False, exist_ok=True)

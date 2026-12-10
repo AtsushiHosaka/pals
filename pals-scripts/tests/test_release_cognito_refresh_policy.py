@@ -17,6 +17,8 @@ DESCRIPTOR = {
     "region": "ap-northeast-1", "account_id": "123456789012",
     "user_pool_id": "ap-northeast-1_Example", "client_id": "exampleClient123",
 }
+WORKLOAD = {**DESCRIPTOR, "profile": "pals-acceptance-workload",
+            "expected_caller_arn": "arn:aws:sts::123456789012:assumed-role/AcceptanceObserver/release-runner"}
 
 
 class SDK:
@@ -132,6 +134,17 @@ class CognitoRefreshPolicyTest(unittest.TestCase):
             self.refused(sdk, "caller_account_mismatch")
             self.assertFalse(any(row[0] == "describe_user_pool_client" for row in sdk.calls))
 
+    def test_workload_profile_checks_exact_caller_before_cognito(self):
+        sdk = SDK()
+        sdk.identity["Arn"] = WORKLOAD["expected_caller_arn"]
+        self.assertEqual(self.invoke(WORKLOAD, sdk)[0], {"allowed": True})
+        self.assertIn(("session", {"profile_name": WORKLOAD["profile"], "region_name": DESCRIPTOR["region"]}), sdk.calls)
+        for arn in (None, WORKLOAD["expected_caller_arn"] + "-other"):
+            sdk = SDK()
+            sdk.identity["Arn"] = arn
+            self.assertEqual(self.invoke(WORKLOAD, sdk)[0], {"allowed": False, "code": "caller_arn_mismatch"})
+            self.assertEqual([row[1] for row in sdk.calls if row[0] == "client"], ["sts"])
+
     def test_response_pool_and_client_identity_must_match(self):
         for key in ("UserPoolId", "ClientId"):
             for value in ("different", None):
@@ -152,7 +165,13 @@ class CognitoRefreshPolicyTest(unittest.TestCase):
             self.refused(sdk, "aws_unavailable")
 
     def test_descriptor_rejected_before_any_sdk_call(self):
-        cases = [None, [], {}, {**DESCRIPTOR, "extra": "no"}]
+        cases = [None, [], {}, {**DESCRIPTOR, "extra": "no"},
+                 {**DESCRIPTOR, "profile": WORKLOAD["profile"]},
+                 {**DESCRIPTOR, "expected_caller_arn": WORKLOAD["expected_caller_arn"]},
+                 {**WORKLOAD, "profile": "--other"},
+                 {**WORKLOAD, "profile": "a" * 65},
+                 {**WORKLOAD, "expected_caller_arn": "arn:aws:iam::123456789012:role/AcceptanceObserver"},
+                 {**WORKLOAD, "account_id": "000000000001"}]
         for key, values in {
             "region": ["us-east-1", None, "ap-northeast-1\n"],
             "account_id": ["123", 123456789012, "123456789012\n"],

@@ -85,8 +85,13 @@ function refreshDescriptor(init, session) {
   need(typeof refresh === "string" && /^[A-Za-z0-9._~+/=-]{16,16384}$/u.test(refresh)
     && (device === undefined || typeof device === "string" && /^[A-Za-z0-9_-]{1,256}$/u.test(device)),
   "refresh_session_invalid");
-  return { public: { region: authority.region, account_id: authority.account_id,
-    user_pool_id: pool, client_id: client }, identity: { issuer: id.iss, sub: id.sub }, refresh, device };
+  const descriptor = { region: authority.region, account_id: authority.account_id, user_pool_id: pool, client_id: client };
+  if (Object.hasOwn(authority, "profile") || Object.hasOwn(authority, "expected_caller_arn")) {
+    need(typeof authority.profile === "string" && typeof authority.expected_caller_arn === "string",
+      "refresh_authority_invalid");
+    Object.assign(descriptor, { profile: authority.profile, expected_caller_arn: authority.expected_caller_arn });
+  }
+  return { public: descriptor, identity: { issuer: id.iss, sub: id.sub }, refresh, device };
 }
 
 function checkRefreshPolicy(init, descriptor) {
