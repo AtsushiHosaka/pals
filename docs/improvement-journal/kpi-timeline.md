@@ -356,3 +356,5 @@
 | 2026-12-10 | Mac miniでInfra候補の必須CIを通す | 4/4ジョブ。差分判定開始から必須チェック完了まで583秒 | [必須CI](entries/2026-12-10-infra-alpha-regression-ci.md) |
 | 2026-12-10 | 配備VMの2つの短命資格で本番を読む | 2/2件。1ジョブで26秒 | [配備VMの受入準備](entries/2026-12-10-acceptance-workloads-ci.md) |
 | 2026-12-10 | 試験用Gitを個別にコピーして回帰を比較 | 同じ173件を各3回。中央値53.81秒から32.83秒 | [試験用Gitの比較](entries/2026-12-10-infra-git-fixture-seed.md) |
+| 2026-12-10 | 発行済みの固定関数で2台の稼働情報を読む | 2/2件。APIは8.77秒、証明ワーカーは8.22秒 | [読み取り専用関数](entries/2026-12-10-prod-runtime-observer-lambda.md) |
+| 2026-12-10 | 親の固定コミットを更新した候補のMac mini CI | 回帰ジョブは3/4件。古い比較値で停止 | [固定コミットの検査](entries/2026-12-10-infra-parent-pin-regression.md) |
