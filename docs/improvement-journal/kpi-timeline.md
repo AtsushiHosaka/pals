@@ -365,3 +365,7 @@
 | 2026-12-10 | 計画テストを並列化してMac miniで実行 | 319秒から269秒。候補間にほかの変更あり | [計画工程の比較](entries/2026-12-10-alpha-anchor-and-ci-timing.md) |
 | 2026-12-10 | 後続候補のMac mini回帰 | 計画工程の途中でGitHubとの通信が切断。原因は未確認 | [切断の記録](entries/2026-12-10-alpha-anchor-and-ci-timing.md) |
 | 2026-12-10 | 本番イメージと配備専用VMの前任資料を照合 | レジストリ4/4件、VM上のハッシュ10/10件。配備ユーザーの書き込みは不可 | [前任の照合](entries/2026-12-10-alpha-anchor-and-ci-timing.md) |
+| 2026-12-10 | 本番の固定SSM文書を登録 | 初回17/29件。AWSが拒否した12件を修正し12/12件。既存分を含め30件の版とハッシュを照合 | [本番登録の記録](entries/2026-12-10-alpha-catalog-commissioning.md) |
+| 2026-12-10 | 配備用の観測Lambdaを未登録候補で検証 | 固定版が1/1件を拒否。実候補と署名の試験は未実施 | [固定版の試験](entries/2026-12-10-alpha-catalog-commissioning.md) |
+| 2026-12-10 | 固定文書と切替スクリプトの生成元を検証 | Mac miniの必須回帰が各1件失敗。修正後のローカルで生成が一致 | [回帰の記録](entries/2026-12-10-alpha-catalog-commissioning.md) |
+| 2026-12-10 | 受入専用アカウントの無料枠を読み取る | 0/2件。HTTP 403。両試行の後に専用アカウントを無効化 | [API応答の記録](entries/2026-12-10-alpha-catalog-commissioning.md) |
