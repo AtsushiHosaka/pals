@@ -86,9 +86,13 @@ seq43αが引き継ぐ現行4イメージを本番レジストリで確認し、
 
 Infraの `57b10d5` はMac miniの回帰4件と必須チェックを通過した。差分判定の開始から必須チェックの完了まで10分25秒だった。これはCIの所要時間で、本番の切替と機能受入は未実施。[Mac miniの回帰](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48633645436)
 
+準備ロールの初回更新は、AWSの信頼ポリシー上限2,048文字を超えたため拒否された。4つの実行元で共通する条件を一つにまとめた結果、同じ条件が1,263文字に収まった。変更前の設定が維持されていることを本番から読み戻し、修正後は読み取りの計画まで確認した。[修正コミット](https://github.com/AtsushiHosaka/pals-infra/commit/d399976) [AWS IAMの上限](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html)
+
 ## seq44の変更候補
 
 稼働中のAPIを起点に、レビュー済みの接続プール変更だけを3ファイルに取り込んだ。緊急時は `PALS_DB_POOL_ENABLED=false` で従来の接続方式へ戻せる。Mac miniの必須API回帰は候補コミット `bb2c682` で3分11秒、変更前の基準コミット `e521733` で3分17秒。どちらもジョブの開始から終了までの時間で、キュー待ちや本番での配備時間は含まない。[候補PR](https://github.com/AtsushiHosaka/pals-api/pull/171) [候補CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526893395) [基準CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526566137)
+
+`bb2c682` のARM64イメージを、隔離したPostgreSQL 16にTLS 1.3で接続した。`PALS_ENV=prod` の既定値では、連続した24回の読み取りで2接続を使った。明示的に無効化すると24回で24接続だった。どちらの設定でも、保存した行を読み直せた。途中で中断した書き込みは残らず、試験用DBとネットワークも削除した。本番の負荷やレスポンス時間は未計測。
 
 ## 過去の停止を延ばした箇所
 
