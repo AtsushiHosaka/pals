@@ -360,3 +360,5 @@
 | 2026-12-10 | 親の固定コミットを更新した候補のMac mini CI | 回帰ジョブは3/4件。古い比較値で停止 | [固定コミットの検査](entries/2026-12-10-infra-parent-pin-regression.md) |
 | 2026-12-10 | 親の固定コミットの参照をまとめて再確認 | Mac miniの回帰は4/4件。CI全体603秒、計画テスト321秒 | [修正後のCI](entries/2026-12-10-infra-parent-pin-fixed.md) |
 | 2026-12-10 | 署名権限の分離を含む候補をMac miniで検査 | 回帰は3/4件。署名ゲートの比較対象が古く停止 | [署名ゲートの検査](entries/2026-12-10-infra-signer-fingerprint-regression.md) |
+| 2026-12-10 | 署名前の固定読み取りと準備・署名ロールを本番で確認 | 2/2台の読み取り、29/29項目のIAM評価が一致 | [署名前の初回設定](entries/2026-12-10-presign-workloads-live.md) |
+| 2026-12-10 | 署名ゲートの比較対象を修正してMac mini CIを再実行 | 回帰4/4件。差分判定開始から必須チェック完了674秒 | [再実行](entries/2026-12-10-infra-signer-fingerprint-regression.md) |
