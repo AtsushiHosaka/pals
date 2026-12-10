@@ -340,3 +340,12 @@
 | 2026-12-10 | 最終コードでのWeb切替 | 1/1件。隔離環境でHTTP 200が62/62件、切替確認1.273秒、復旧確認2.100秒 | [最終確認](entries/2026-12-10-web-rollout-repeat.md) |
 | 2026-12-10 | PostgreSQLへの接続再利用 | 8並列で接続先PID数64→5、p95 10.21→13.54 ms。アプリとAuroraは未測定 | [API接続プール](entries/2026-12-10-seq44-api-pool.md) |
 | 2026-12-10 | PostgreSQLへの接続再利用の先行比較 | 8並列で接続先PID数64→5、p95 10.41→13.13 ms | [先行比較](entries/2026-12-10-seq44-api-pool-initial.md) |
+
+## seq44に向けたCIの重複削減
+
+| 日付 | 対象 | 結果と条件 | エントリ |
+|---|---|---|---|
+| 2026-12-10 | Agentの旧版比較 | 候補に失敗のないGitHub Actionsの一例で、96秒の工程が変更後は同じ秒のうちに終了 | [Agent](entries/2026-12-10-seq44-agent-anchor-ci.md) |
+| 2026-12-10 | Webの単体回帰 | 重複128件を削減。全体の2,481件に対象が含まれることを収集で確認 | [Web](entries/2026-12-10-seq44-web-ci-dedup.md) |
+| 2026-12-10 | APIの実DB回帰 | 必須4件と後段6件を実PostgreSQLで実行し、10件とも通過 | [API](entries/2026-12-10-seq44-api-ci-dedup.md) |
+| 2026-12-10 | infraの重複収集 | 対象7ファイルを413件から306件に削減。ローカルで56.053秒から49.528秒 | [infra](entries/2026-12-10-seq44-infra-collection.md) |
