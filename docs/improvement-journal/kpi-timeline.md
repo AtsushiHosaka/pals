@@ -351,3 +351,6 @@
 | 2026-12-10 | ホストへの転送対象を絞って再試行 | Mac miniで2/4件。controlの実行時依存が不足 | [依存ファイルの不足](entries/2026-12-10-release-host-dependency-refusal.md) |
 | 2026-12-10 | ホストの依存ファイルを復元して再試行 | ローカルのLinux・Dockerで4/4件 | [修正後のローカル試験](entries/2026-12-10-release-host-dependency-local-pass.md) |
 | 2026-12-10 | 修正後のホスト試験をMac miniで実行 | 4/4件。ジョブは49秒 | [修正後のCI](entries/2026-12-10-release-host-dependency-ci-pass.md) |
+| 2026-12-10 | AWSへLambda同時実行上限11を申請 | 0/1件。既定値を超える申請値を求められて停止 | [申請の拒否](entries/2026-12-10-acceptance-lambda-quota-refusal.md) |
+| 2026-12-10 | 発行関数の排他と通常の発行・失効を本番確認 | 2/2件。専用アカウントの無効状態とロックの不存在を読み戻し | [排他試験](entries/2026-12-10-acceptance-issuer-lease-live.md) |
+| 2026-12-10 | Mac miniでInfra候補の必須CIを通す | 4/4ジョブ。差分判定開始から必須チェック完了まで583秒 | [必須CI](entries/2026-12-10-infra-alpha-regression-ci.md) |
