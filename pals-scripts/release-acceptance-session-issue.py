@@ -46,6 +46,9 @@ ASSUMED_ROLE_ARN = re.compile(
 BROKER_ARN = re.compile(r"arn:aws:lambda:ap-northeast-1:(?P<account>[0-9]{12}):function:[A-Za-z0-9_-]{1,64}:(?P<version>[1-9][0-9]{0,18})")
 COGNITO_SUB = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 BROKER_ACTIONS = frozenset({"check", "issue", "revoke"})
+LEASE_TABLE = "pals-release-acceptance-issuer-lock"
+LEASE_ID = "cognito-acceptance"
+LEASE_MARGIN_S = 30
 BROKER_BINDING = ("account_id", "user_pool_id", "client_id", "username", "broker_expected_sub")
 TOKEN_KEYS = ("AccessToken", "IdToken", "RefreshToken")
 SCHEMA = "pals.acceptance-session.v1"
@@ -61,6 +64,7 @@ CODES = frozenset({
     "password_rotation_failed", "output_directory_unsafe", "output_exists", "output_write_failed",
     "revoke_incomplete", "provision_failed", "provision_cleanup_unverified",
     "broker_binding_mismatch", "broker_response_invalid", "user_already_enabled", "user_subject_mismatch",
+    "issuer_serialization_invalid", "issuer_busy", "issuer_lease_unavailable",
 })
 
 
@@ -163,6 +167,7 @@ class Aws:
         session = session_factory(profile_name=profile_name, region_name=REGION)
         self.sts = session.client("sts", config=config_factory(**base))
         self.idp = session.client("cognito-idp", config=config_factory(**base))
+        self.lease_store = session.client("dynamodb", config=config_factory(**sdk_options(read_timeout=3)))
         # InitiateAuth on a public client is unauthenticated; the signing role is only for admin calls.
         self.public = session.client("cognito-idp", config=config_factory(signature_version=unsigned, **base))
 
@@ -344,6 +349,45 @@ def binding_sha256(args):
     return hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+@contextlib.contextmanager
+def serialize_issuer(aws, context, source, clock, *, writes):
+    mode = source.get("PALS_ISSUER_SERIALIZATION_MODE")
+    table = source.get("PALS_ISSUER_LEASE_TABLE")
+    need((mode == "reserved" and not table) or (mode == "lease" and table == LEASE_TABLE),
+         "issuer_serialization_invalid")
+    if mode == "reserved" or not writes:
+        yield
+        return
+    request_id = getattr(context, "aws_request_id", "")
+    need(isinstance(request_id, str) and COGNITO_SUB.fullmatch(request_id), "issuer_serialization_invalid")
+    remaining_ms = context.get_remaining_time_in_millis()
+    need(type(remaining_ms) is int and 0 < remaining_ms <= 90_000, "issuer_serialization_invalid")
+    now = int(clock())
+    expires_at = now + (remaining_ms + 999) // 1000 + LEASE_MARGIN_S
+    key = {"lock_id": {"S": LEASE_ID}}
+    owner = {"S": request_id}
+    try:
+        aws.lease_store.put_item(
+            TableName=table, Item={**key, "owner": owner, "expires_at": {"N": str(expires_at)}},
+            ConditionExpression="attribute_not_exists(lock_id) OR expires_at <= :now",
+            ExpressionAttributeValues={":now": {"N": str(now)}},
+        )
+    except Exception as error:
+        code = getattr(error, "response", {}).get("Error", {}).get("Code")
+        raise Refusal("issuer_busy" if code == "ConditionalCheckFailedException" else "issuer_lease_unavailable") from None
+    try:
+        yield
+    finally:
+        try:
+            aws.lease_store.delete_item(
+                TableName=table, Key=key, ConditionExpression="#owner = :owner",
+                ExpressionAttributeNames={"#owner": "owner"}, ExpressionAttributeValues={":owner": owner},
+            )
+        except Exception:
+            # The bounded lease still prevents overlap if the release reply is lost.
+            pass
+
+
 def invoke_broker(args, broker, clock):
     if args.command == "issue":
         need(bool(args.out), "invalid_arguments")
@@ -398,19 +442,20 @@ def broker_handler(event, context, *, environ=None, aws_factory=None, clock=time
             aws = aws_factory() if aws_factory is not None else Aws(profile_name=None)
             verify_caller_identity(aws, args)
             verify_client(aws, args)
-            sub, enabled = user_state(aws, args)
-            if args.command == "check":
-                return {"status": "ready", "user_enabled": enabled}
-            if args.command == "revoke":
-                return revoke_subject(args, aws, rng)
-            need(not enabled, "user_already_enabled")
-            try:
-                tokens = rotate_login(args, aws, enabled, rng)
-                session_document(tokens, args, sub, int(clock()))
-            except Exception:  # A failed issue must leave the dedicated subject disabled if cleanup succeeds.
-                revoke_subject(args, aws, rng)
-                raise
-            return {"status": "issued", "tokens": {name: tokens[name] for name in TOKEN_KEYS}}
+            with serialize_issuer(aws, context, source, clock, writes=args.command != "check"):
+                sub, enabled = user_state(aws, args)
+                if args.command == "check":
+                    return {"status": "ready", "user_enabled": enabled}
+                if args.command == "revoke":
+                    return revoke_subject(args, aws, rng)
+                need(not enabled, "user_already_enabled")
+                try:
+                    tokens = rotate_login(args, aws, enabled, rng)
+                    session_document(tokens, args, sub, int(clock()))
+                except Exception:  # A failed issue must leave the dedicated subject disabled if cleanup succeeds.
+                    revoke_subject(args, aws, rng)
+                    raise
+                return {"status": "issued", "tokens": {name: tokens[name] for name in TOKEN_KEYS}}
     except Refusal as error:
         return refusal(error)
     except Exception:
