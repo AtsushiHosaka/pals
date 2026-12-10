@@ -112,11 +112,11 @@ Mac miniの配備用VMを7秒のジョブで診断した。管理者権限や固
 
 次のCI短縮では、プログラムを起動する前に照合したGitコミットを記録にも使い、直後の二重読み取りを外した。同じローカルのフリーズ回帰26件で、Gitの呼び出しは6,188回から5,060回に減った。両方で26件が通過した。Mac miniの各1回の比較では計画工程が212秒から202秒、CI全体が586秒から580秒になった。本番配備時間は未計測。[Infraの変更](https://github.com/AtsushiHosaka/pals-infra/commit/522238c8) [変更後のMac mini回帰](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48666340475)
 
-リリース起動を、新しい組み立て・署名・初回計画の処理につなぐドラフトを作った。呼び出し元の切り替えと、本番への配備は未実施。親リポジトリの候補は稼働中の製品コミットを引き継ぎ、配備制御だけをCI通過済みの `522238c8` に固定した。[起動の変更](https://github.com/AtsushiHosaka/pals-release-ops/pull/21) [親の候補](https://github.com/AtsushiHosaka/pals/pull/623)
+配備の入口では、組み立てと署名の前に、実際のMac mini配備用VMで前提を確認する。以前の組み立て用候補を指定した実機試験では、Python、Docker、Terraform、タイマー、候補の設定の不足を11秒でまとめて報告し、終了コード1で停止した。署名で使うDockerの検査も署名前に呼ぶようにしたが、この試行では候補の設定が揃わず未実行。AWS資格の発行、署名、本番切替は行っていない。[配備の入口](https://github.com/AtsushiHosaka/pals-release-ops/pull/21) [実機の停止記録](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48675054634)
 
-配備用VMの既存診断に読み取り項目を追加し、Mac miniで7秒の実行を確認した。実機はUbuntu 24.04 ARM64で、Docker本体は入っておらず、カタログ用タイマーも動いていなかった。非管理者ユーザーに必要なUID・GIDの範囲と、CPU・メモリ・プロセス数の委譲設定は存在した。ユーザーの常駐サービスは未起動。配備用VMの分離も再確認した。[診断の変更](https://github.com/AtsushiHosaka/pals-release-ops/pull/22) [実機の診断](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48669590281)
+配備用VMはUbuntu 24.04 ARM64。必要なUID・GIDの範囲と委譲設定はあるが、ユーザーの常駐サービスは未起動。署名済みの公式パッケージから、対応するRootlessKitを含むDockerを用意した。Pythonの依存ライブラリ、Terraform、既存タイマーと一括で設定できる。展開と再実行、転送が途中で切れた場合の停止をローカルで確認した。実機への適用には、既存の管理SSH鍵の承認が必要。[実機の構成](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48669590281)
 
-Dockerの署名済み索引を使い、Ubuntu 24.04 ARM64用の公式パッケージ4件のハッシュを照合した。Dockerとcontainerdの実行ファイル、配備用ユーザー向けの起動・設定スクリプトを計8件に絞った。ローカルで展開、再実行、ハッシュ不一致時の拒否を確認した。実機への転送と初回設定は、既存SSHの鍵署名を待っている。[Dockerのパッケージ案内](https://docs.docker.com/engine/install/ubuntu/) [rootlessの設定](https://docs.docker.com/engine/security/rootless/)
+切替後に受入する方式では、過去の停止時間から通知窓を見積もって拒否する判定を、署名、切替開始、DB切替許可の3か所から外した。従来の判定で拒否された2つのケースは、修正後の切替テストを通過した。実際の通知期限と、切替前後の復旧処理は確認を続ける。変更はInfraのPRに反映し、本番適用は未実施。[オーナーの決定](https://github.com/AtsushiHosaka/pals/issues/628) [変更と回帰](https://github.com/AtsushiHosaka/pals-infra/pull/509)
 
 ## seq44の変更候補
 
