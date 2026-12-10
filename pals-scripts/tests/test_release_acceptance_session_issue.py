@@ -384,6 +384,7 @@ class BrokerTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "session.json"
         self.environs = {"PALS_ISSUER_" + key.upper(): value for key, value in self.BINDING.items()}
+        self.environs["PALS_ISSUER_SERIALIZATION_MODE"] = "reserved"
         self.context = SimpleNamespace(invoked_function_arn=self.ARN, function_version="3")
         self.handler_aws = Aws()
         self.handler_aws.idp = Mock(wraps=self.handler_aws.idp, spec=Idp)
@@ -392,6 +393,13 @@ class BrokerTests(unittest.TestCase):
         self.client.sts.get_caller_identity.return_value = {"Account": ACCOUNT, "Arn": WORKLOAD_ARN}
         self.client.function.invoke.side_effect = self.invoke
         self.direct_factory = Mock(side_effect=AssertionError("Cognito client on invoking caller"))
+
+    def use_lease(self):
+        self.environs.update(PALS_ISSUER_SERIALIZATION_MODE="lease", PALS_ISSUER_LEASE_TABLE=I.LEASE_TABLE)
+        self.context.aws_request_id = "12345678-1234-1234-1234-123456789012"
+        self.context.get_remaining_time_in_millis = lambda: 89_501
+        self.handler_aws.lease_store = Mock()
+        return self.handler_aws.lease_store
 
     def event(self, action):
         return {"version": 1, "action": action, "binding_sha256": I.binding_sha256(SimpleNamespace(**self.BINDING))}
@@ -428,6 +436,55 @@ class BrokerTests(unittest.TestCase):
         self.assertEqual({call.kwargs['Username'] for call in calls}, {SUB})
         self.handler_aws.idp.admin_enable_user.assert_called_once_with(UserPoolId=POOL, Username=SUB)
         self.handler_aws.idp.admin_disable_user.assert_called_once_with(UserPoolId=POOL, Username=SUB)
+
+    def test_lease_wraps_mutations_with_fixed_deadline_and_owner_bound_release(self):
+        store = self.use_lease()
+        self.assertEqual(self.run_handler(self.event("check"))["status"], "ready")
+        self.assertEqual(store.mock_calls, [])
+        ordered = Mock()
+        with patch.object(I, "user_state", wraps=I.user_state) as state:
+            ordered.attach_mock(store.put_item, "acquire")
+            ordered.attach_mock(state, "subject_read")
+            ordered.attach_mock(self.handler_aws.idp.admin_disable_user, "disable")
+            ordered.attach_mock(store.delete_item, "release")
+            result = I.broker_handler(self.event("revoke"), self.context, environ=self.environs,
+                                      aws_factory=self.handler_factory, clock=lambda: 1234)
+        self.assertEqual(result, {"status": "revoked"})
+        self.assertEqual([call[0] for call in ordered.mock_calls], ["acquire", "subject_read", "disable", "release"])
+        condition = store.put_item.call_args.kwargs
+        self.assertEqual(condition["ConditionExpression"], "attribute_not_exists(lock_id) OR expires_at <= :now")
+        self.assertEqual(condition["Item"], {"lock_id": {"S": I.LEASE_ID}, "owner": {"S": self.context.aws_request_id},
+                                              "expires_at": {"N": "1354"}})
+        store.delete_item.assert_called_once_with(
+            TableName=I.LEASE_TABLE, Key={"lock_id": {"S": I.LEASE_ID}}, ConditionExpression="#owner = :owner",
+            ExpressionAttributeNames={"#owner": "owner"}, ExpressionAttributeValues={":owner": {"S": self.context.aws_request_id}},
+        )
+
+    def test_busy_or_unreachable_lease_never_reaches_cognito_mutation(self):
+        store = self.use_lease()
+        conflict = RuntimeError("sensitive detail")
+        conflict.response = {"Error": {"Code": "ConditionalCheckFailedException"}}
+        for error, code in ((conflict, "issuer_busy"), (TimeoutError(), "issuer_lease_unavailable")):
+            with self.subTest(code=code):
+                store.put_item.side_effect = error
+                self.assertEqual(self.run_handler(self.event("issue")), {"status": "refused", "code": code})
+        self.handler_aws.idp.admin_get_user.assert_not_called()
+        self.handler_aws.idp.admin_enable_user.assert_not_called()
+        store.delete_item.assert_not_called()
+
+    def test_failed_cognito_mutation_still_releases_the_lease(self):
+        store = self.use_lease()
+        self.handler_aws.public.over["fail"] = True
+        self.assertEqual(self.run_handler(self.event("issue"))["code"], "login_failed")
+        store.delete_item.assert_called_once()
+
+    def test_missing_or_unapproved_serialization_refuses_the_version(self):
+        self.use_lease()
+        for mode, table in ((None, None), ("lease", "unapproved-table"), ("reserved", I.LEASE_TABLE)):
+            with self.subTest(mode=mode, table=table):
+                self.environs.update(PALS_ISSUER_SERIALIZATION_MODE=mode, PALS_ISSUER_LEASE_TABLE=table)
+                self.assertEqual(self.run_handler(self.event("revoke"))["code"], "issuer_serialization_invalid")
+        self.handler_aws.idp.admin_disable_user.assert_not_called()
 
     def test_wrong_target_version_or_action_is_refused_before_aws(self):
         for payload in ({**self.event("issue"), "username": "other@example.invalid"}, self.event("provision")):
