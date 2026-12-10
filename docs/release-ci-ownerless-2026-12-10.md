@@ -74,7 +74,7 @@ Mac miniのホスト試験で、配備コントローラーのコードまでホ
 
 seq43αが引き継ぐ現行4イメージを本番レジストリで確認し、署名検証済みの前任マニフェストを含む10ファイルを配備専用VMへ配置した。全ファイルのハッシュが一致した。配備制御の `main` にPR経由とCIを必須にする設定を反映した。[前任の照合と配備制御](improvement-journal/entries/2026-12-10-alpha-anchor-and-ci-timing.md)
 
-本番に固定SSM文書29件を追加し、既存分を含む30件の番号とハッシュを照合した。初回にAWSが拒否した12件は、入力の上限を保ったまま書き直した。観測用の固定Lambdaは未登録候補を拒否した。受入専用の無料枠確認はHTTP 403で停止し、一時セッションを失効させた。[本番登録と回帰の記録](improvement-journal/entries/2026-12-10-alpha-catalog-commissioning.md)
+本番に固定SSM文書29件を追加し、既存分を含む30件の番号とハッシュを照合した。初回にAWSが拒否した12件は、入力の上限を保ったまま書き直した。観測用の固定Lambdaは未登録候補を拒否した。受入専用の無料枠確認はHTTP 403で停止し、一時セッションを失効させた。[本番登録の記録](https://github.com/AtsushiHosaka/pals/issues/596#issuecomment-7589740791) [修正後のMac mini回帰](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48568305625/job/149229268579)
 
 ## seq44の変更候補
 
