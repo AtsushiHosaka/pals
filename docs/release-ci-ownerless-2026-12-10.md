@@ -70,6 +70,10 @@ Mac miniのホスト試験で、配備コントローラーのコードまでホ
 
 署名ロールの分離を含む次の候補 `8e8dd8e` では、署名ゲートが新しい署名アダプターをハッシュに含める一方、検査側の比較対象にそのファイルがなく停止した。比較対象を修正した `4ba7bd7` を含む候補 `3486d6a` は、Mac miniで回帰4件と必須チェックが通った。差分判定開始から必須チェック完了まで11分14秒だった。[失敗ログ](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48550707077/job/149166777920) [修正後の実行](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48553184536)
 
+計画工程を並列化した候補 `5b2aa80` は、同じMac miniで319秒から269秒になった。短縮は計画工程の50秒で、本番の所要時間は未計測。後続候補の回帰中にランナーとGitHubの接続が切れ、計画工程は結果未確定。[工程の比較と切断の記録](improvement-journal/entries/2026-12-10-alpha-anchor-and-ci-timing.md)
+
+seq43αが引き継ぐ現行4イメージを本番レジストリで確認し、署名検証済みの前任マニフェストを含む10ファイルを配備専用VMへ配置した。全ファイルのハッシュが一致した。配備制御の `main` にPR経由とCIを必須にする設定を反映した。[前任の照合と配備制御](improvement-journal/entries/2026-12-10-alpha-anchor-and-ci-timing.md)
+
 ## seq44の変更候補
 
 稼働中のAPIを起点に、レビュー済みの接続プール変更だけを3ファイルに取り込んだ。緊急時は `PALS_DB_POOL_ENABLED=false` で従来の接続方式へ戻せる。Mac miniの必須API回帰は候補コミット `bb2c682` で3分11秒、変更前の基準コミット `e521733` で3分17秒。どちらもジョブの開始から終了までの時間で、キュー待ちや本番での配備時間は含まない。[候補PR](https://github.com/AtsushiHosaka/pals-api/pull/171) [候補CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526893395) [基準CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526566137)
