@@ -118,6 +118,8 @@ Mac miniの配備用VMを7秒のジョブで診断した。管理者権限や固
 
 切替後に受入する方式では、過去の停止時間から通知窓を見積もって拒否する判定を、署名、切替開始、DB切替許可の3か所から外した。従来の判定で拒否された2つのケースは、修正後の切替テストを通過した。実際の通知期限と、切替前後の復旧処理は確認を続ける。変更はInfraのPRに反映し、本番適用は未実施。[オーナーの決定](https://github.com/AtsushiHosaka/pals/issues/628) [変更と回帰](https://github.com/AtsushiHosaka/pals-infra/pull/509)
 
+計画テストを他のInfra回帰と並行させた。Mac miniでPRの実行作成からマージに必要なチェックの完了まで、分割前は9分39秒、分割後は8分36秒だった。両方のテストの成功を必須にし、対象のテストは維持した。各1回の計測で、キュー待ちを含む。[分割前](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48666340475) [分割後](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48674748693)
+
 ## seq44の変更候補
 
 稼働中のAPIを起点に、レビュー済みの接続プール変更だけを3ファイルに取り込んだ。緊急時は `PALS_DB_POOL_ENABLED=false` で従来の接続方式へ戻せる。Mac miniの必須API回帰は候補コミット `bb2c682` で3分11秒、変更前の基準コミット `e521733` で3分17秒。どちらもジョブの開始から終了までの時間で、キュー待ちや本番での配備時間は含まない。[候補PR](https://github.com/AtsushiHosaka/pals-api/pull/171) [候補CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526893395) [基準CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526566137)
