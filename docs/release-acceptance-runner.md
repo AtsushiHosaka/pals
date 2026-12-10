@@ -17,6 +17,14 @@ No proof/chat/billing write or automatic model submission is allowed. Normal pas
 
 The runner records only hashes, bounded statuses, timings, configuration/release identity, and observed asset paths. It does not save questions, answers, Lean text, tokens, session contents, screenshots, traces, or raw container environments. The contract/session/evidence still belong outside Git and require modes 0600/0700.
 
+## Dedicated account billing diagnostic
+
+Run `pals-scripts/release-billing-preflight-browser.sh < reviewed-input.json` on the reviewed runner during an explicitly approved dedicated-session window. The issuer remains responsible for supplying and revoking the session. The diagnostic uses the signed-in production Web app's Projects page and observes its own billing summary request to the public API. The browser allows that single bearer-authenticated GET, its CORS preflight, and the Web assets that load the page. It aborts application writes, auth requests, redirects on the API fetch, and all other requests at the page route. It leaves the session file untouched.
+
+Use a private JSON file containing `schema_version` set to `pals.release-billing-browser-preflight.v1`, `session_path`, `web_root`, `timeout_ms` (2000–60000), the issuer's exact `user_pool_id` and `client_id`, the independently reviewed SHA-256 of the dedicated Cognito subject as `expected_subject_sha256`, and the currently deployed release's reviewed digest as `expected_manifest_sha256`. Use the reviewed Web dependency tree for `web_root`. The diagnostic only seeds the fresh access and ID tokens and their session selectors.
+
+The single output record contains HTTP statuses, fixed refusal codes, manifest-match and CORS indicators, edge-header and challenge indicators, and whether active free quota is available. No raw headers, response bodies, account identifiers or credentials are emitted. `ready` means the browser observed an exact deployed API response with at least one free request remaining. The regular release acceptance still submits and follows its separately authorized post-activation request.
+
 ## Contract and invocation
 
 Required dependencies: Python 3.10+, OpenSSL, read-only access through approved Docker contexts, Node 20.9+, and an existing Web dependency tree containing Playwright/Chromium, unified, remark-parse, and remark-math. The production refresh policy additionally requires existing boto3/botocore dependencies in the same frozen Python interpreter. No package, application, database, browser account, or fixture is provisioned by the runner. Missing dependencies produce a failed gate.
