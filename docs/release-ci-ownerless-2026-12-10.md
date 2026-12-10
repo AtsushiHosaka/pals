@@ -92,6 +92,10 @@ Infraの `57b10d5` はMac miniの回帰4件と必須チェックを通過した�
 
 オーナー取得と中止に使う固定SSM文書5件を本番に公開し、各文書の番号と本文を照合した。中止専用の3ロールとP-256鍵も、操作権限を付ける前の状態で読み戻した。現行の配備ロールで12通りの対象と操作を権限シミュレーションにかけ、全件が拒否された。文書の起動と、通常配備・復旧を組み合わせた排他試験は未実施。[公開と照合の記録](https://github.com/AtsushiHosaka/pals/issues/596#issuecomment-7600220144)
 
+カタログの登録を最終計画の確認より前に済ませ、登録したS3オブジェクトの版を固定する処理を追加した。本番の既存発行ロール1件に、版を固定した実行元を1つ追加した。AWSから読み戻し、元の実行元2つと操作権限が維持されていることを確認した。共有台帳1件には `dynamodb:BulkPutItems` の拒否だけを追加し、同じポリシーのほかの条件を維持した。[配備管理 #14](https://github.com/AtsushiHosaka/pals-release-ops/pull/14) [本番での確認](https://github.com/AtsushiHosaka/pals/issues/596#issuecomment-7601146563)
+
+Infraの `8a846791` のMac mini CIは、実行の作成から完了まで9分41秒だった。主検証ジョブの中では、プラン生成と配備の契約を確かめるステップに3分46秒かかった。本番の停止時間はまだ測定していない。[Mac miniのCI](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48649579986)
+
 ## seq44の変更候補
 
 稼働中のAPIを起点に、レビュー済みの接続プール変更だけを3ファイルに取り込んだ。緊急時は `PALS_DB_POOL_ENABLED=false` で従来の接続方式へ戻せる。Mac miniの必須API回帰は候補コミット `bb2c682` で3分11秒、変更前の基準コミット `e521733` で3分17秒。どちらもジョブの開始から終了までの時間で、キュー待ちや本番での配備時間は含まない。[候補PR](https://github.com/AtsushiHosaka/pals-api/pull/171) [候補CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526893395) [基準CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526566137)
