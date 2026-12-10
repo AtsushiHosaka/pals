@@ -354,3 +354,5 @@
 | 2026-12-10 | AWSへLambda同時実行上限11を申請 | 0/1件。既定値を超える申請値を求められて停止 | [申請の拒否](entries/2026-12-10-acceptance-lambda-quota-refusal.md) |
 | 2026-12-10 | 発行関数の排他と通常の発行・失効を本番確認 | 2/2件。専用アカウントの無効状態とロックの不存在を読み戻し | [排他試験](entries/2026-12-10-acceptance-issuer-lease-live.md) |
 | 2026-12-10 | Mac miniでInfra候補の必須CIを通す | 4/4ジョブ。差分判定開始から必須チェック完了まで583秒 | [必須CI](entries/2026-12-10-infra-alpha-regression-ci.md) |
+| 2026-12-10 | 配備VMの2つの短命資格で本番を読む | 2/2件。1ジョブで26秒 | [配備VMの受入準備](entries/2026-12-10-acceptance-workloads-ci.md) |
+| 2026-12-10 | 試験用Gitを個別にコピーして回帰を比較 | 同じ173件を各3回。中央値53.81秒から32.83秒 | [試験用Gitの比較](entries/2026-12-10-infra-git-fixture-seed.md) |
