@@ -78,6 +78,14 @@ seq43αが引き継ぐ現行4イメージを本番レジストリで確認し、
 
 本番に固定SSM文書29件を追加し、既存分を含む30件の番号とハッシュを照合した。初回にAWSが拒否した12件は、入力の上限を保ったまま書き直した。観測用の固定Lambdaは未登録候補を拒否した。受入専用の無料枠確認はHTTP 403で停止し、一時セッションを失効させた。[本番登録の記録](https://github.com/AtsushiHosaka/pals/issues/596#issuecomment-7589740791) [修正後のMac mini回帰](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48568305625/job/149229268579)
 
+## 実行IDから署名と最終確認までをつなぐ
+
+準備、候補への署名、2台分のカタログ署名、最終計画の照合を実行ID一つで起動する `release-approved.yml` を、配備管理リポジトリに取り込んだ。各ジョブは管理者が保護した承認ファイルと直前の結果を照合する。今回の最終ジョブは照合までで、切替の起動にはつないでいない。[配備管理 #12](https://github.com/AtsushiHosaka/pals-release-ops/pull/12) [取り込み後の回帰](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48635155495)
+
+取り込み後の `7814433` で、Mac miniの配備用VMの分離確認が7秒で通った。配備用ユーザーに管理者の承認ファイルを書き換える権限がなく、Mac本体のユーザーディレクトリや固定のAWS資格ファイルがないことを確認した。分離確認ではAWS資格を発行していない。[配備用VMの確認](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48635396072)
+
+Infraの `57b10d5` はMac miniの回帰4件と必須チェックを通過した。差分判定の開始から必須チェックの完了まで10分25秒だった。これはCIの所要時間で、本番の切替と機能受入は未実施。[Mac miniの回帰](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48633645436)
+
 ## seq44の変更候補
 
 稼働中のAPIを起点に、レビュー済みの接続プール変更だけを3ファイルに取り込んだ。緊急時は `PALS_DB_POOL_ENABLED=false` で従来の接続方式へ戻せる。Mac miniの必須API回帰は候補コミット `bb2c682` で3分11秒、変更前の基準コミット `e521733` で3分17秒。どちらもジョブの開始から終了までの時間で、キュー待ちや本番での配備時間は含まない。[候補PR](https://github.com/AtsushiHosaka/pals-api/pull/171) [候補CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526893395) [基準CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526566137)
