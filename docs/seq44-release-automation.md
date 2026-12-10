@@ -14,7 +14,7 @@ Agent CIで旧版との不要な比較を除き、該当ジョブの履歴上で
 
 seq44の準備では、まず候補の成果物と前任の受入記録を確定し、既存の `run-heavy` でローカルリハーサルを先に実行する。Claudeの発行ツールを、専用ユーザーの受入セッションを配置する `release-run session --issuer-spec ... --apply` から呼ぶ。発行の仕様は `run.json` の `approvals.acceptance_session_issuer` に固定する。親とInfraの実装は、そのrunが署名した検証済みの組み合わせを使う。待機候補を使う場合は、既存の手順でその証拠を用意し、通常候補とは異なる専用ユーザーを使う。[Claudeの発行ツール](https://github.com/AtsushiHosaka/pals/pull/590)・[発行AWSプロファイルの対応](https://github.com/AtsushiHosaka/pals/pull/597)
 
-署名前に `release-gate.py window-preview` をAとSそれぞれに実行できる。候補マニフェストと過去の実行記録をハッシュで指定し、計画の秒数と前任の状態を渡す。最終ゲートと同じ測定・判定関数で、通常の上限、例外の適用と実測の条件を照合する。seq43相当のテストでは、Aが通過してSが拒否される差を再現した。
+署名前に `release-gate.py window-preview` をAとSそれぞれに実行できる。候補マニフェストと過去の実行記録をハッシュで指定し、計画の秒数と前任の状態を渡す。最終ゲートと同じ測定・判定関数で、通常の上限、例外の適用と実測の条件を照合する。seq43相当のテストでは、Aが通過してSが拒否される差を再現した。[Infraの実装](https://github.com/AtsushiHosaka/pals-infra/pull/506)
 
 既存の `plan final` でレビュー対象を作り、承認したSHAを `release-run deploy-prepared` に渡す。`--apply` を付けると、署名済み候補、計画、配置済みセッション、事前リハーサルを照合してから短命の窓を作る。そのままゲート、計画に固有の軽いリハーサル、正規の切替・受入へ進む。`--apply` を付けない検査はローカルの記録を読む。切替を始めたあとに途中停止した場合は、登録済みの試行記録から復旧の要否を確かめる。
 
@@ -22,7 +22,7 @@ seq44の準備では、まず候補の成果物と前任の受入記録を確定
 
 AWSの認証は二つの箇所に分かれる。発行ツールは専用プロファイルを指定できる。切替側の署名前ゲートと最終ゲートは、現時点で人間用SSOの更新を要求する。本番配備用のロールを定め、実際の短命資格から得たアカウント・セッションARN・必要残存時間を確かめる方式を、切替側の契約と復旧に接続する必要がある。読み取り専用のプリフライトを別途実装した。GitHub Actionsを実行元にする場合も、OIDCの信頼条件、保護された実行元、復旧に必要な権限と記録の保管を先に定める。[GitHub ActionsのAWS OIDC](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws)・[AWS CLIの資格出力](https://docs.aws.amazon.com/cli/latest/reference/configure/export-credentials.html)
 
-初回は、専用Cognitoユーザーの恒久token Proの設定、A/Sで発行したセッションの更新、本番での1回の受入、復旧で使わなくなったセッションの失効を実環境で確認する。seq43の受入済みマニフェストと使用したツールを引き継いで、seq44の候補・停止時間・復旧手順を確定する。Claudeの窓の差分は固定された前任を前提にしているため、実際の受入結果と照合する。[受入運用の方針案](https://github.com/AtsushiHosaka/pals/pull/591)・[Claudeのseq44用窓](https://github.com/AtsushiHosaka/pals-infra/pull/504)・[実装と確認状況](https://github.com/AtsushiHosaka/pals/issues/596)
+初回は、専用Cognitoユーザーの恒久token Proの設定、A/Sで発行したセッションの更新、本番での1回の受入、復旧で使わなくなったセッションの失効を実環境で確認する。12月10日17:10 JSTの引き継ぎではseq43を中止し、本番の切替は行わなかった。次の候補は現行本番の受入済みマニフェストから組み直す。Claudeの1,500秒案はseq43のAを前任として固定しているため、次の候補とその前任に合う設定を改めて決め、AとSの両方で実測の条件を照合する。[受入運用の方針案](https://github.com/AtsushiHosaka/pals/pull/591)・[Claudeのseq44用窓](https://github.com/AtsushiHosaka/pals-infra/pull/504)・[実装と確認状況](https://github.com/AtsushiHosaka/pals/issues/596)
 
 実走では、承認から切替開始、通信先除外から再登録、再登録から受入、受入から片付けまでの時間を記録する。承認後に求めたオーナー操作の回数と、再作成したrunの数をあわせて記録する。
 
