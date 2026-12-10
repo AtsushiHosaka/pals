@@ -210,6 +210,17 @@ class SSMTransportContracts(unittest.TestCase):
         inconsistent["runtime"]["api"]["ssm"]["observer_document"]["sha256"] = "b" * 64
         with self.assertRaisesRegex(gate.Refusal, "ssm_observer_document_differs_between_roles"):
             gate.validate_contract(inconsistent)
+        observer = f"arn:aws:lambda:ap-northeast-1:{account}:function:pals-release-runtime-observer:3"
+        broker_contract = copy.deepcopy(value)
+        for runtime in broker_contract["runtime"].values():
+            runtime["ssm"]["observer_broker_arn"] = observer
+        gate.validate_contract(broker_contract)
+        broker_contract["runtime"]["api"]["ssm"]["observer_broker_arn"] = observer[:-1] + "4"
+        with self.assertRaisesRegex(gate.Refusal, "ssm_observer_broker_differs_between_roles"):
+            gate.validate_contract(broker_contract)
+        broker_contract["runtime"]["api"]["ssm"]["observer_broker_arn"] = observer[:-1] + "$LATEST"
+        with self.assertRaisesRegex(gate.Refusal, "ssm_observer_broker_invalid"):
+            gate.validate_contract(broker_contract)
 
         binding = value["runtime"]["api"]
         for actual_arn in (None, caller + "-other", caller.replace("AcceptanceObserver", "OtherRole")):
@@ -252,6 +263,46 @@ class SSMTransportContracts(unittest.TestCase):
                                              "--document-version", ref["version"], "--document-hash", ref["sha256"],
                                              "--document-hash-type", "Sha256", "--parameters"])
                 self.assertEqual(json.loads(sent[-1]), {"Role": ["web"], "AssetKey": [selector]})
+
+    def test_observer_broker_binds_assets_to_the_fixed_role_host_document_and_version(self):
+        account = "000000000001"
+        caller = f"arn:aws:sts::{account}:assumed-role/AcceptanceObserver/release-runner"
+        config = self.binding()["ssm"]
+        config.update(profile="pals-acceptance-workload", expected_caller_arn=caller, observer_document={
+            "arn": f"arn:aws:ssm:ap-northeast-1:{account}:document/PalsReleaseAcceptanceObserveV1",
+            "version": "1", "sha256": "a" * 64,
+        }, refresh_broker_arn=f"arn:aws:lambda:ap-northeast-1:{account}:function:pals-release-cognito-refresh-policy:2",
+            observer_broker_arn=f"arn:aws:lambda:ap-northeast-1:{account}:function:pals-release-runtime-observer:3")
+        binding = {**self.binding(), "ssm": config, "container": gate.SSM_OBSERVER_CONTAINERS["web"]}
+        asset = "/_next/static/chunks/runtime.js"
+        selector = gate.digest(asset.encode())
+        result = {"schema_version": "pals.release-web-asset.v1", "sha256": "b" * 64}
+        expected = {"status": "observed", "role": "web", "asset_key": selector, "observation": result,
+                    "binding": {"instance_id": config["instance_id"], "document": config["observer_document"]}}
+
+        for changed, expected_version, good in (
+            ({}, "3", True),
+            ({"asset_key": "none"}, "3", False),
+            ({"binding": {**expected["binding"], "instance_id": "i-deadbeef"}}, "3", False),
+            ({"binding": {**expected["binding"], "document": {**config["observer_document"], "sha256": "c" * 64}}}, "3", False),
+            ({}, "4", False),
+        ):
+            with self.subTest(changed=changed, version=expected_version):
+                def call(_, arguments, **options):
+                    if arguments[:2] == ["sts", "get-caller-identity"]:
+                        return {"Account": account, "Arn": caller}
+                    self.assertEqual(arguments[:4], ["lambda", "invoke", "--function-name", config["observer_broker_arn"]])
+                    self.assertEqual(json.loads(arguments[arguments.index("--payload") + 1]),
+                                     {"version": 1, "role": "web", "asset_key": selector})
+                    Path(arguments[-1]).write_bytes(gate.encoded({**expected, **changed}))
+                    return {"StatusCode": 200, "ExecutedVersion": expected_version}
+                with patch.object(gate, "aws_read", side_effect=call) as aws:
+                    if good:
+                        self.assertEqual(gate.ssm_observe(binding, account_id=account, role="web", asset_path=asset), result)
+                    else:
+                        with self.assertRaisesRegex(gate.Refusal, "ssm_observer_broker_response_invalid"):
+                            gate.ssm_observe(binding, account_id=account, role="web", asset_path=asset)
+                    self.assertEqual(aws.call_count, 2)
 
     def test_remote_sanitizer_never_returns_secrets_full_env_config_or_errors(self):
         container, image = self.metadata()
