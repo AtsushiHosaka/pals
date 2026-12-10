@@ -102,6 +102,12 @@ Mac miniの `b11bec44` では、同じ定義をプランの各行で読み直す
 
 任意のシェル実行に依存していたホスト観測に、固定の読み取り専用SSM文書と観測Lambdaの第3版を追加した。AWSの管理用セッションで、第3版から本番のcontrolとcomputeがともに読み取れることを確認した。配備専用ロールからの呼び出しは、関連するCIと権限の照合後に試す。[固定観測の候補CI](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48656523049)
 
+本番の準備ロールに第3版の呼び出しと、4つの保管先からのイメージ読み取りを追加した。IAMシミュレーションでは、期待どおり10件が許可され、別の観測版、別の保管先、直接のSSM操作、署名、イメージ書き換えなど10件が拒否された。配備用VMから同じロールを使う試験は未実施。[準備ロールの候補CI](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48658791439)
+
+Mac miniの配備用VMを7秒のジョブで診断した。管理者権限や固定AWS資格のない状態を確認した。カタログ用タイマーと、配備ユーザー専用の標準Dockerソケットは利用できなかった。前任の入力10ファイルは配置済みで、別のジョブで組み立てだけを検証している。[VMの診断](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48660175559) [組み立ての試験](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48577705592)
+
+署名前の承認を1つにまとめる処理と、署名後に最初の計画を生成する処理を配備管理へ取り込んだ。組み立て・署名・カタログ署名・最終照合で承認形式を揃える修正を別のPRに出した。呼び出し元の参照は、配備用VMと権限の準備後に切り替える。[承認の共通化](https://github.com/AtsushiHosaka/pals-release-ops/pull/16) [固定参照の修正](https://github.com/AtsushiHosaka/pals-release-ops/pull/19)
+
 ## seq44の変更候補
 
 稼働中のAPIを起点に、レビュー済みの接続プール変更だけを3ファイルに取り込んだ。緊急時は `PALS_DB_POOL_ENABLED=false` で従来の接続方式へ戻せる。Mac miniの必須API回帰は候補コミット `bb2c682` で3分11秒、変更前の基準コミット `e521733` で3分17秒。どちらもジョブの開始から終了までの時間で、キュー待ちや本番での配備時間は含まない。[候補PR](https://github.com/AtsushiHosaka/pals-api/pull/171) [候補CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526893395) [基準CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526566137)
@@ -111,3 +117,5 @@ Mac miniの `b11bec44` では、同じ定義をプランの各行で読み直す
 ## 過去の停止を延ばした箇所
 
 前の切替記録では、通知抑制の開始からDBの切替許可まで195秒だった。その直後の観測失敗で手順が止まり、前進修復を始めた後も各操作の前に本番状態を読み直した。接続先の再登録が終わったのは通知抑制の開始から1,709秒後だった。受入リクエストは再登録より後に送っている。今回のセッション自動化は人の待ち時間を減らす。停止時間の短縮は、切替の復旧経路を別に測って判定する。[切替停止の原因記録](https://github.com/AtsushiHosaka/pals/issues/564)
+
+新しい復旧処理でも、段階が成功した時点ではリースが残る。ローカルで、同じ候補の直後の段階が満了直前まで拒否されることを再現した。各リースは最低650秒で、3段階の初段開始から最終段開始までは最低1,300秒かかる。前の段階の実行時間もこの間隔に含む。短縮するには、完了した操作と書き込みの排他を照合し、直後の段階へリースを渡す処理が必要になる。[復旧リースの実装](https://github.com/AtsushiHosaka/pals-infra/blob/aa1588564f9d1fe523be4f03bc1476ea2eba5378/host/private-runtime/release_restore_lease.py#L296)
