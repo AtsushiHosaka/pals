@@ -16,6 +16,8 @@ InfraのPR #508では、差分判定から必須チェックの成功まで8分5
 
 CI専用のPR #507をマージし、Infraの `main` に、GitHub Actions発行の `infra-pr-regression` を必須として設定した。同じリポジトリのPRでは、`docs/` 配下のMarkdownのみの変更に軽量チェックを使い、その他の変更では4つの回帰を実行する。[Infra #507](https://github.com/AtsushiHosaka/pals-infra/pull/507)
 
+12月11日に、Infraの `main` もPR経由に統一した。seq44のAPI統合先と現行Webの配備元でも、PRとGitHub Actionsの必須回帰を管理者に適用する設定を確認した。3ブランチとも必須承認数は0件である。[進捗の記録](https://github.com/AtsushiHosaka/pals/issues/596)
+
 現行の `main` 向けPRでも、APIの実PostgreSQLとTLSを使う回帰が12分05秒、WebのChromiumと本番ビルドを含む回帰が4分02秒で通った。どちらもジョブの開始から終了までの時間で、PRのキュー待ちは含まない。成功したコミットを照合して、CIの変更をマージした。[API #170の実行](https://github.com/AtsushiHosaka/pals-api/actions/runs/48515821780) [Web #124の実行](https://github.com/AtsushiHosaka/pals-webfront/actions/runs/48515822420)
 
 ## seq43αの受入条件
