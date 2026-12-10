@@ -1,6 +1,8 @@
 "use strict";
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
 const { Readable } = require("node:stream");
 const { test } = require("node:test");
 const probe = require("../release-billing-preflight-browser.cjs");
@@ -105,6 +107,16 @@ test("invalid CLI input returns a fixed redacted code", async () => {
   const value = await probe.main(Readable.from([Buffer.from('{"session_path":"unsafe-data"}')]));
   assert.equal(value.code, "invalid_preflight_scope");
   assert.doesNotMatch(JSON.stringify(value), /unsafe-data/);
+});
+
+test("standalone launcher discards inherited Node hooks and debug settings", () => {
+  const result = spawnSync(path.join(__dirname, "../release-billing-preflight-browser.sh"), {
+    input: "{}", encoding: "utf8",
+    env: { ...process.env, NODE_OPTIONS: "--require=/no-such-credential-hook.cjs", DEBUG: "pw:*" },
+  });
+  assert.equal(result.status, 1);
+  assert.equal(JSON.parse(result.stdout).code, "invalid_preflight_scope");
+  assert.equal(result.stderr, "");
 });
 
 // This opt-in local Chromium harness intercepts every allowed request and

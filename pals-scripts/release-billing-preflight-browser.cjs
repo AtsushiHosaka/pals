@@ -238,7 +238,9 @@ async function main(inputStream) {
     try { sessionPath = fs.realpathSync(input.session_path); } catch { throw new Refusal("private_session_required"); }
     need(sessionPath === input.session_path, "private_session_required");
     const seed = dedicatedSeed(input, readSession(input.session_path, WEB));
-    const { chromium } = require(path.join(input.web_root, "node_modules", "playwright"));
+    const modules = path.join(input.web_root, "node_modules");
+    if (fs.existsSync(path.join(modules, "playwright-core", ".local-browsers"))) process.env.PLAYWRIGHT_BROWSERS_PATH = "0";
+    const { chromium } = require(path.join(modules, "playwright"));
     return await observeBrowser(input, seed, chromium);
   } catch (error) {
     return { ...initialReport(), code: error instanceof Refusal ? error.message : "browser_dependency_or_execution_failed" };
