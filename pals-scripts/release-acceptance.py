@@ -28,8 +28,10 @@ AWS_PROFILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 STS_CALLER = re.compile(r"arn:aws:sts::(?P<account>[0-9]{12}):assumed-role/[\w+=,.@-]{1,64}/[\w+=,.@-]{2,64}", re.ASCII)
 SSM_FIELDS = {"profile", "region", "account_id", "instance_id"}
 SSM_WORKLOAD_FIELDS = SSM_FIELDS | {"expected_caller_arn", "observer_document", "refresh_broker_arn"}
+SSM_BROKER_FIELDS = SSM_WORKLOAD_FIELDS | {"observer_broker_arn"}
 SSM_OBSERVER_DOCUMENT = "PalsReleaseAcceptanceObserveV1"
 REFRESH_BROKER_ARN = re.compile(r"arn:aws:lambda:ap-northeast-1:(?P<account>[0-9]{12}):function:pals-release-cognito-refresh-policy:[1-9][0-9]{0,18}")
+OBSERVER_BROKER_ARN = re.compile(r"arn:aws:lambda:ap-northeast-1:(?P<account>[0-9]{12}):function:pals-release-runtime-observer:[1-9][0-9]{0,18}")
 SSM_OBSERVER_CONTAINERS = {
     "api": "pals-private-api", "reconciler": "pals-private-reconciler", "web": "pals-private-web",
     "proof": "pals-private-proof-worker", "assessment": "pals-private-assessment-worker", "verifier": "pals-private-verifier",
@@ -131,6 +133,11 @@ def valid_refresh_broker(value, account):
     return match is not None and match["account"] == account
 
 
+def valid_observer_broker(value, account):
+    match = OBSERVER_BROKER_ARN.fullmatch(value) if isinstance(value, str) else None
+    return match is not None and match["account"] == account
+
+
 def browser_refresh_policy(contract, *, guard=HERE / "release-cognito-refresh-policy.py"):
     """Only the production contract's consistent remote identity may authorize a refresh."""
     if contract["target"] != "production":
@@ -188,7 +195,7 @@ def validate_contract(value):
              "runtime_binding_invalid")
         if "ssm" in binding:
             ssm = binding["ssm"]
-            need(isinstance(ssm, dict) and set(ssm) in (SSM_FIELDS, SSM_WORKLOAD_FIELDS)
+            need(isinstance(ssm, dict) and set(ssm) in (SSM_FIELDS, SSM_WORKLOAD_FIELDS, SSM_BROKER_FIELDS)
                  and ("expected_caller_arn" not in ssm or isinstance(ssm["expected_caller_arn"], str))
                  and valid_aws_identity(ssm["profile"], ssm["region"], ssm["account_id"], ssm.get("expected_caller_arn"))
                  and isinstance(ssm["instance_id"], str) and re.fullmatch(r"i-[a-f0-9]{8,17}", ssm["instance_id"]),
@@ -197,6 +204,8 @@ def validate_contract(value):
                 need(valid_observer_document(ssm["observer_document"], ssm["region"], ssm["account_id"])
                      and binding["container"] == SSM_OBSERVER_CONTAINERS[role], "ssm_observer_document_invalid")
                 need(valid_refresh_broker(ssm["refresh_broker_arn"], ssm["account_id"]), "refresh_broker_invalid")
+                need("observer_broker_arn" not in ssm or valid_observer_broker(ssm["observer_broker_arn"], ssm["account_id"]),
+                     "ssm_observer_broker_invalid")
         else:
             need(isinstance(binding["endpoint_sha256"], str) and HEX.fullmatch(binding["endpoint_sha256"])
                  and isinstance(binding["context"], str)
@@ -206,6 +215,8 @@ def validate_contract(value):
         need(authority is not None, "workload_requires_production_ssm")
         need(len({binding["ssm"]["observer_document"]["sha256"] for binding in runtime.values()}) == 1,
              "ssm_observer_document_differs_between_roles")
+        need(len({binding["ssm"].get("observer_broker_arn") for binding in runtime.values()}) == 1,
+             "ssm_observer_broker_differs_between_roles")
         need(value["auth_origin"] == f"https://cognito-idp.{authority['region']}.amazonaws.com",
              "workload_requires_cognito_guard")
     request = value["request"]
@@ -334,18 +345,44 @@ except Exception:
     return source
 
 
-def aws_read(binding, arguments, *, invocation_not_ready=False):
+def aws_read(binding, arguments, *, invocation_not_ready=False, timeout=30):
     config = binding["ssm"]
     environment = {key: value for key, value in os.environ.items() if not key.startswith("AWS_")}
     environment.update(AWS_EC2_METADATA_DISABLED="true", AWS_PAGER="", AWS_CLI_AUTO_PROMPT="off",
                        AWS_MAX_ATTEMPTS="1", AWS_IGNORE_CONFIGURED_ENDPOINT_URLS="true")
     result = subprocess.run(["aws", "--profile", config["profile"], "--region", config["region"],
                              "--no-cli-pager", *arguments, "--output", "json"],
-                            capture_output=True, timeout=30, env=environment)
+                            capture_output=True, timeout=timeout, env=environment)
     if result.returncode != 0 and invocation_not_ready and b"(InvocationDoesNotExist)" in result.stderr:
         raise SSMNotReady("ssm_invocation_not_ready")
     need(result.returncode == 0 and len(result.stdout) <= 2**20, "ssm_observation_command_failed")
     return json.loads(result.stdout)
+
+
+def observe_through_broker(binding, role, selector):
+    config = binding["ssm"]
+    arn = config["observer_broker_arn"]
+    request = json.dumps({"version": 1, "role": role, "asset_key": selector}, separators=(",", ":"))
+    with tempfile.TemporaryDirectory(prefix="pals-observer-") as directory:
+        path = Path(directory) / "response.json"
+        response = aws_read(binding, ["lambda", "invoke", "--function-name", arn, "--invocation-type", "RequestResponse",
+                                      "--cli-binary-format", "raw-in-base64-out", "--cli-read-timeout", "125",
+                                      "--payload", request, str(path)], timeout=135)
+        need(response.get("StatusCode") == 200 and "FunctionError" not in response
+             and response.get("ExecutedVersion") == arn.rsplit(":", 1)[1], "ssm_observer_broker_response_invalid")
+        with path.open("rb") as stream:
+            raw = stream.read(32769)
+        need(len(raw) <= 32768, "ssm_observer_broker_response_invalid")
+        result = document(raw)
+    expected = {"instance_id": config["instance_id"], "document": config["observer_document"]}
+    need(set(result) == {"status", "role", "asset_key", "binding", "observation"}
+         and result["status"] == "observed" and result["role"] == role and result["asset_key"] == selector
+         and result["binding"] == expected, "ssm_observer_broker_response_invalid")
+    observed = result["observation"]
+    need(isinstance(observed, dict) and observed.get("schema_version") ==
+         ("pals.release-runtime-observation.v1" if selector == "none" else "pals.release-web-asset.v1"),
+         "ssm_observation_schema_invalid")
+    return observed
 
 
 def ssm_observe(binding, *, account_id, role=None, asset_path=None):
@@ -357,10 +394,12 @@ def ssm_observe(binding, *, account_id, role=None, asset_path=None):
         transport = ["--document-name", "AWS-RunShellScript",
                      "--parameters", json.dumps({"commands": [shell], "executionTimeout": ["70"]})]
     else:
-        need(set(config) == SSM_WORKLOAD_FIELDS and isinstance(config["expected_caller_arn"], str)
+        need(set(config) in (SSM_WORKLOAD_FIELDS, SSM_BROKER_FIELDS) and isinstance(config["expected_caller_arn"], str)
              and valid_aws_identity(config["profile"], config["region"], account_id, config["expected_caller_arn"])
              and valid_observer_document(config["observer_document"], config["region"], account_id),
              "ssm_observer_document_invalid")
+        need("observer_broker_arn" not in config or valid_observer_broker(config["observer_broker_arn"], account_id),
+             "ssm_observer_broker_invalid")
         need(role in SSM_OBSERVER_CONTAINERS and binding["container"] == SSM_OBSERVER_CONTAINERS[role],
              "ssm_observer_role_invalid")
         selector = "none"
@@ -377,6 +416,8 @@ def ssm_observe(binding, *, account_id, role=None, asset_path=None):
     need(actual.get("Account") == account_id, "ssm_caller_account_differs")
     if "expected_caller_arn" in config:
         need(actual.get("Arn") == config["expected_caller_arn"], "ssm_caller_arn_differs")
+    if "observer_broker_arn" in config:
+        return observe_through_broker(binding, role, selector)
     request = aws_read(binding, ["ssm", "send-command", "--instance-ids", config["instance_id"],
                                  "--timeout-seconds", "90", *transport])
     command_id = request.get("Command", {}).get("CommandId")
