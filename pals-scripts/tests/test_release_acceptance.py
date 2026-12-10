@@ -156,6 +156,7 @@ class SSMTransportContracts(unittest.TestCase):
     def test_workload_requires_exact_caller_and_consistent_production_ssm_roles(self):
         account = "000000000001"
         caller = f"arn:aws:sts::{account}:assumed-role/AcceptanceObserver/release-runner"
+        broker = f"arn:aws:lambda:ap-northeast-1:{account}:function:pals-release-cognito-refresh-policy:2"
         value = contract()
         value.update(phase="post_deployment", target="production",
                      auth_origin="https://cognito-idp.ap-northeast-1.amazonaws.com")
@@ -165,10 +166,21 @@ class SSMTransportContracts(unittest.TestCase):
             value["runtime"][role] = self.binding()
             value["runtime"][role]["container"] = gate.SSM_OBSERVER_CONTAINERS[role]
             value["runtime"][role]["ssm"].update(profile="pals-acceptance-workload", expected_caller_arn=caller,
-                                                 observer_document=dict(ref))
+                                                 observer_document=dict(ref), refresh_broker_arn=broker)
         gate.validate_contract(value)
         self.assertEqual(gate.browser_refresh_policy(value)["profile"], "pals-acceptance-workload")
         self.assertEqual(gate.browser_refresh_policy(value)["expected_caller_arn"], caller)
+        self.assertEqual(gate.browser_refresh_policy(value)["refresh_broker_arn"], broker)
+        for bad in (None, broker[:-1] + "$LATEST", broker.replace(account, "000000000002"),
+                    broker.replace("cognito-refresh-policy", "acceptance-issuer")):
+            invalid = copy.deepcopy(value)
+            invalid["runtime"]["api"]["ssm"]["refresh_broker_arn"] = bad
+            with self.assertRaisesRegex(gate.Refusal, "refresh_broker_invalid"):
+                gate.validate_contract(invalid)
+        inconsistent = copy.deepcopy(value)
+        inconsistent["runtime"]["api"]["ssm"]["refresh_broker_arn"] = broker[:-1] + "3"
+        with self.assertRaisesRegex(gate.Refusal, "refresh_remote_identity_inconsistent"):
+            gate.validate_contract(inconsistent)
         for profile, arn in (("--option", caller), ("a" * 65, caller), ("pals-acceptance-workload", None),
                              ("pals-acceptance-workload", caller.replace(account, "000000000002"))):
             with self.subTest(profile=profile, arn=arn):

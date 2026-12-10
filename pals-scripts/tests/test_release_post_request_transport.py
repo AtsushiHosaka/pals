@@ -646,11 +646,13 @@ class WireTests(Base):
     def test_workload_post_request_uses_acceptance_authority_before_api(self):
         value = self.contract(auth_origin="https://cognito-idp.ap-northeast-1.amazonaws.com")
         caller = "arn:aws:sts::123456789012:assumed-role/AcceptanceObserver/release-runner"
+        broker = "arn:aws:lambda:ap-northeast-1:123456789012:function:pals-release-cognito-refresh-policy:2"
         ref = {"arn": "arn:aws:ssm:ap-northeast-1:123456789012:document/PalsReleaseAcceptanceObserveV1",
                "version": "1", "sha256": "a" * 64}
         for role, binding in value["runtime"].items():
             binding["container"] = gate.SSM_OBSERVER_CONTAINERS[role]
-            binding["ssm"].update(profile="pals-acceptance-workload", expected_caller_arn=caller, observer_document=dict(ref))
+            binding["ssm"].update(profile="pals-acceptance-workload", expected_caller_arn=caller, observer_document=dict(ref),
+                                  refresh_broker_arn=broker)
         gate.validate_contract(value)
         transport = self.transport(contract=value)
         self.assertEqual(transport._init["refresh_policy"], gate.browser_refresh_policy(value))

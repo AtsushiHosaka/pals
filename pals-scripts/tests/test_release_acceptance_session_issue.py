@@ -172,7 +172,8 @@ class IssuerTests(unittest.TestCase):
         node = shutil.which("node")
         self.assertIsNotNone(node, "node is required: a skipped consumer check is not evidence")
         authority = {"region": I.REGION, "account_id": ACCOUNT}
-        workload = {**authority, "profile": WORKLOAD_PROFILE, "expected_caller_arn": WORKLOAD_ARN}
+        workload = {**authority, "profile": WORKLOAD_PROFILE, "expected_caller_arn": WORKLOAD_ARN,
+                    "refresh_broker_arn": f"arn:aws:lambda:ap-northeast-1:{ACCOUNT}:function:pals-release-cognito-refresh-policy:2"}
         script = """
 const assert = require("node:assert/strict");
 const { refreshDescriptor } = require(process.argv[1]);

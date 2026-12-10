@@ -27,8 +27,9 @@ COMMIT = re.compile(r"[a-f0-9]{40}\Z")
 AWS_PROFILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 STS_CALLER = re.compile(r"arn:aws:sts::(?P<account>[0-9]{12}):assumed-role/[\w+=,.@-]{1,64}/[\w+=,.@-]{2,64}", re.ASCII)
 SSM_FIELDS = {"profile", "region", "account_id", "instance_id"}
-SSM_WORKLOAD_FIELDS = SSM_FIELDS | {"expected_caller_arn", "observer_document"}
+SSM_WORKLOAD_FIELDS = SSM_FIELDS | {"expected_caller_arn", "observer_document", "refresh_broker_arn"}
 SSM_OBSERVER_DOCUMENT = "PalsReleaseAcceptanceObserveV1"
+REFRESH_BROKER_ARN = re.compile(r"arn:aws:lambda:ap-northeast-1:(?P<account>[0-9]{12}):function:pals-release-cognito-refresh-policy:[1-9][0-9]{0,18}")
 SSM_OBSERVER_CONTAINERS = {
     "api": "pals-private-api", "reconciler": "pals-private-reconciler", "web": "pals-private-web",
     "proof": "pals-private-proof-worker", "assessment": "pals-private-assessment-worker", "verifier": "pals-private-verifier",
@@ -125,6 +126,11 @@ def valid_observer_document(value, region, account):
             and value["version"] == "1" and isinstance(value["sha256"], str) and HEX.fullmatch(value["sha256"]) is not None)
 
 
+def valid_refresh_broker(value, account):
+    match = REFRESH_BROKER_ARN.fullmatch(value) if isinstance(value, str) else None
+    return match is not None and match["account"] == account
+
+
 def browser_refresh_policy(contract, *, guard=HERE / "release-cognito-refresh-policy.py"):
     """Only the production contract's consistent remote identity may authorize a refresh."""
     if contract["target"] != "production":
@@ -133,15 +139,18 @@ def browser_refresh_policy(contract, *, guard=HERE / "release-cognito-refresh-po
     if not any("ssm" in binding for binding in bindings):
         return None
     need(all("ssm" in binding for binding in bindings), "refresh_remote_identity_inconsistent")
-    identities = {(ssm["profile"], ssm["region"], ssm["account_id"], ssm.get("expected_caller_arn"))
+    need(all("refresh_broker_arn" not in ssm or valid_refresh_broker(ssm["refresh_broker_arn"], ssm["account_id"])
+             for ssm in (binding["ssm"] for binding in bindings)), "refresh_broker_invalid")
+    identities = {(ssm["profile"], ssm["region"], ssm["account_id"], ssm.get("expected_caller_arn"), ssm.get("refresh_broker_arn"))
                   for ssm in (binding["ssm"] for binding in bindings)}
     need(len(identities) == 1, "refresh_remote_identity_inconsistent")
-    profile, region, account, caller = identities.pop()
+    profile, region, account, caller, broker = identities.pop()
     need(valid_aws_identity(profile, region, account, caller), "refresh_remote_identity_invalid")
+    need((caller is None) == (broker is None), "refresh_broker_invalid")
     result = {"python": sys.executable, "guard": str(guard),
               "region": region, "account_id": account}
     if caller is not None:
-        result.update(profile=profile, expected_caller_arn=caller)
+        result.update(profile=profile, expected_caller_arn=caller, refresh_broker_arn=broker)
     return result
 
 
@@ -187,6 +196,7 @@ def validate_contract(value):
             if "observer_document" in ssm:
                 need(valid_observer_document(ssm["observer_document"], ssm["region"], ssm["account_id"])
                      and binding["container"] == SSM_OBSERVER_CONTAINERS[role], "ssm_observer_document_invalid")
+                need(valid_refresh_broker(ssm["refresh_broker_arn"], ssm["account_id"]), "refresh_broker_invalid")
         else:
             need(isinstance(binding["endpoint_sha256"], str) and HEX.fullmatch(binding["endpoint_sha256"])
                  and isinstance(binding["context"], str)
