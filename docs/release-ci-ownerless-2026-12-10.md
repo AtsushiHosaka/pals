@@ -2,6 +2,14 @@
 
 2026年12月10日。seq43αで、ブラウザーからの認証情報書き出しと個人のAWS SSOに依存しない配備を検証する。seq43で中止した候補の記録は保全する。seq44では現行の保護済みソースを起点に機能変更を選び、同じコミットでCIと本番受入を確認する。[進捗と判断の記録](https://github.com/AtsushiHosaka/pals/issues/596)
 
+## 他の配備方式からPALSへ適用すること
+
+GitHub Actionsは、配備用の環境に実行元を限定し、同じ環境への配備を1件ずつにできる。AWSの短命資格はOIDCから取得できる。PALSでは既存のMac miniでPRを検証し、その結果がそろった候補だけを別の配備VMへ渡す。[GitHubの配備環境](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments) [AWSへのOIDC接続](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws)
+
+Herokuは、DB移行などを新しいアプリの起動前に実行し、失敗すると旧版の配備を続ける。Amazon ECSでは新しいタスクの起動とヘルスを監視し、異常時に最後に成功した版へ戻せる。PALSでも署名、通信先の確認、必要な準備は停止前に行う。DBの承認を境に、前任への復帰と、承認済み候補の復旧を切り分ける。[HerokuのRelease Phase](https://devcenter.heroku.com/articles/release-phase) [ECSの配備失敗検知](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-failure-detection.html)
+
+DORAは、小さな差分、継続的なテスト、自動配備の組み合わせを継続的デリバリーの能力として挙げる。PALSでは、ソース差分の回帰をPRで確認し、配備時には同じ候補の署名と本番でしか確認できない切替・受入に時間を使う。[DORAの継続的デリバリー](https://dora.dev/capabilities/continuous-delivery/)
+
 ## Mac miniのPR CI
 
 InfraのPR #508では、差分判定から必須チェックの成功まで8分54秒かかった。4つの回帰ジョブすべてが既存のMac miniで通った。最長の切替回帰は8分30秒だった。対象はPRのコミット `39fe85f`。この時間には本番の切替と機能受入を含まない。[ジョブと時刻](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48509789972)
@@ -33,6 +41,14 @@ Mac miniの配備専用VMで、専用の非管理者ユーザー、ホストの�
 本番の固定SSM文書を版とSHA-256まで指定し、APIと証明ワーカーの2件で稼働情報の取り出しを確認した。読み取り専用のCognito確認関数では、承認した公開クライアントの更新条件を正しく判定し、呼び出し側でクライアント指定を追加すると拒否した。観測と確認関数の試験には既存の管理権限を使用した。配備用の権限での実行と本番トラフィック切替は未検証。
 
 受入専用アカウントの作成手順は、既存アカウントが見つかれば停止する。新しく作ったアカウントは、不変のユーザーIDで無効化し、状態を読み戻す。本番の読み取り試行で、対象の公開クライアントと、予定したアカウントが存在しないことを確認した。この試行ではアカウントを作成していない。[受入専用アカウントの作成前照合](improvement-journal/entries/2026-12-10-acceptance-provision-dry-run.md)
+
+承認後、本番Cognitoに受入専用アカウントを1件作成した。招待メールの送信を抑止し、無効かつ確認済みであることを別のCognitoの読み取りでも照合した。セッションの発行や、アプリ側の課金権限の付与は別の検証とする。[初回作成の承認と結果](https://github.com/AtsushiHosaka/pals/issues/609)
+
+受入専用アカウントに固定した本番の発行関数で、既存の管理資格からセッションを1回発行し、失効させた。終了時にはアカウントを無効状態に戻し、一時セッションファイルを削除した。本番のLambda同時実行上限は10で、発行関数に専用枠を1つ確保する設定はAWSに拒否された。継続運用で並行呼び出しを防ぐ設定と、配備ランナー自身からの呼び出しは未検証。[初回試験の承認と結果](https://github.com/AtsushiHosaka/pals/issues/610)
+
+## ホスト転送の回帰
+
+Mac miniのホスト試験で、配備コントローラーのコードまでホストに転送し、コマンドの62,000文字上限を超えた。次の候補では転送は通ったが、ホストが必要とする復旧と稼働確認のファイルまで外していたため、controlの2試行が失敗した。依存するファイルをすべて転送する検査を加えた後、ローカルのLinux・Dockerで両ホストの4試行が通った。その修正を含む候補 `12bdf4c` でも、Mac miniのホスト試験4件が通り、ジョブは49秒だった。[最初の失敗](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48536518622/job/149117319014) [再試行](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48538000949/job/149122664378) [修正後の成功](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48539335442/job/149127351628)
 
 ## seq44の変更候補
 
