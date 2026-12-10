@@ -88,6 +88,8 @@ Infraの `57b10d5` はMac miniの回帰4件と必須チェックを通過した�
 
 準備ロールの初回更新は、AWSの信頼ポリシー上限2,048文字を超えたため拒否された。4つの実行元で共通する条件を一つにまとめた結果、同じ条件が1,263文字に収まった。変更前の設定が維持されていることを本番から読み戻し、修正後は読み取りの計画まで確認した。[修正コミット](https://github.com/AtsushiHosaka/pals-infra/commit/d399976) [AWS IAMの上限](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html)
 
+署名前の下書き計画とホスト確認を自動化した。期限切れの観測は取り直し、ホストの拒否や読み取り失敗があれば署名前に止まる。取り込み後の回帰を確認し、本番IAMの既存3ロールに固定ワークフローの参照4件を追加した。役割ごとの新旧の参照をAWSから読み戻した。新しい経路での候補署名と切替は未実施。[配備管理 #13](https://github.com/AtsushiHosaka/pals-release-ops/pull/13) [設定の確認](https://github.com/AtsushiHosaka/pals/issues/596#issuecomment-7599592569)
+
 ## seq44の変更候補
 
 稼働中のAPIを起点に、レビュー済みの接続プール変更だけを3ファイルに取り込んだ。緊急時は `PALS_DB_POOL_ENABLED=false` で従来の接続方式へ戻せる。Mac miniの必須API回帰は候補コミット `bb2c682` で3分11秒、変更前の基準コミット `e521733` で3分17秒。どちらもジョブの開始から終了までの時間で、キュー待ちや本番での配備時間は含まない。[候補PR](https://github.com/AtsushiHosaka/pals-api/pull/171) [候補CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526893395) [基準CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526566137)
