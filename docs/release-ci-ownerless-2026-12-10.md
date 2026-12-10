@@ -110,7 +110,9 @@ Mac miniの配備用VMを7秒のジョブで診断した。管理者権限や固
 
 承認済みの4イメージを署名前に配備用VMへ取得する処理を実装した。署名後にイメージが消えても、同じ承認と署名を照合し、初回計画から再開する。Infraの `11d0ddfe` はMac miniの必須CIを9分46秒で通過した。配備管理の回帰も通過し、本番の準備・マニフェスト署名・カタログ署名の3ロールに、この版の担当ジョブだけを追加した。適用前後にロールIDと信頼条件をAWSから読み戻した。配備用VMからの実行は初回設定後に確認する。[再開の修正](https://github.com/AtsushiHosaka/pals-release-ops/pull/20) [Infraの回帰](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48664518670)
 
-次のCI短縮では、プログラムを起動する前に照合したGitコミットを記録にも使い、直後の二重読み取りを外した。同じローカルのフリーズ回帰26件で、Gitの呼び出しは6,188回から5,060回に減った。両方で26件が通過した。Mac mini全体への効果と本番配備時間は未計測。[Infraの変更](https://github.com/AtsushiHosaka/pals-infra/commit/522238c8)
+次のCI短縮では、プログラムを起動する前に照合したGitコミットを記録にも使い、直後の二重読み取りを外した。同じローカルのフリーズ回帰26件で、Gitの呼び出しは6,188回から5,060回に減った。両方で26件が通過した。Mac miniの各1回の比較では計画工程が212秒から202秒、CI全体が586秒から580秒になった。本番配備時間は未計測。[Infraの変更](https://github.com/AtsushiHosaka/pals-infra/commit/522238c8) [変更後のMac mini回帰](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48666340475)
+
+リリース起動を、新しい組み立て・署名・初回計画の処理につなぐドラフトを作った。呼び出し元の切り替えと、本番への配備は未実施。親リポジトリの候補は稼働中の製品コミットを引き継ぎ、配備制御だけをCI通過済みの `522238c8` に固定した。[起動の変更](https://github.com/AtsushiHosaka/pals-release-ops/pull/21) [親の候補](https://github.com/AtsushiHosaka/pals/pull/623)
 
 ## seq44の変更候補
 
