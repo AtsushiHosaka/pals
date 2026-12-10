@@ -1,0 +1,77 @@
+name: API connection pool compatibility
+
+on:
+  workflow_call:
+    inputs:
+      baseline:
+        description: Full SHA of the preceding API commit
+        type: string
+        required: true
+      candidate:
+        description: Full SHA of the candidate API commit
+        type: string
+        required: true
+      tools-sha:
+        description: Reviewed parent commit containing the probe
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  compare-connection-pool:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      BASELINE: ${{ inputs.baseline }}
+      CANDIDATE: ${{ inputs.candidate }}
+      TOOLS_SHA: ${{ inputs.tools-sha }}
+      UV_NO_PROGRESS: "1"
+      UV_PYTHON_DOWNLOADS: never
+    steps:
+      - name: Require the API repository and immutable commits
+        run: |
+          test "$GITHUB_REPOSITORY" = AtsushiHosaka/pals-api
+          for revision in "$BASELINE" "$CANDIDATE" "$TOOLS_SHA"; do
+            [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          done
+          test "$BASELINE" != "$CANDIDATE"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: api
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: AtsushiHosaka/pals
+          ref: ${{ inputs.tools-sha }}
+          persist-credentials: false
+          path: tools
+      - name: Verify checkouts and PostgreSQL 16
+        run: |
+          test "$(git -C api rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git -C tools rev-parse HEAD)" = "$TOOLS_SHA"
+          git -C api merge-base --is-ancestor "$BASELINE" "$CANDIDATE"
+          test -x /usr/lib/postgresql/16/bin/initdb
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12.13"
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.11.28"
+          enable-cache: false
+      - name: Compare both commits on one isolated PostgreSQL instance
+        run: |
+          uv sync --project api --locked --no-dev --no-install-project
+          api/.venv/bin/python -B tools/pals-scripts/application-api-compatibility.py \
+            --api-repo api --baseline "$BASELINE" --candidate "$CANDIDATE" \
+            --postgres-bin /usr/lib/postgresql/16/bin > "$RUNNER_TEMP/api-pool-comparison.json"
+          cat "$RUNNER_TEMP/api-pool-comparison.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: api-pool-comparison-${{ inputs.candidate }}
+          path: ${{ runner.temp }}/api-pool-comparison.json
+          if-no-files-found: error
+          retention-days: 7
