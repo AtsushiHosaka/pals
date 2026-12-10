@@ -114,6 +114,10 @@ Mac miniの配備用VMを7秒のジョブで診断した。管理者権限や固
 
 リリース起動を、新しい組み立て・署名・初回計画の処理につなぐドラフトを作った。呼び出し元の切り替えと、本番への配備は未実施。親リポジトリの候補は稼働中の製品コミットを引き継ぎ、配備制御だけをCI通過済みの `522238c8` に固定した。[起動の変更](https://github.com/AtsushiHosaka/pals-release-ops/pull/21) [親の候補](https://github.com/AtsushiHosaka/pals/pull/623)
 
+配備用VMの既存診断に読み取り項目を追加し、Mac miniで7秒の実行を確認した。実機はUbuntu 24.04 ARM64で、Docker本体は入っておらず、カタログ用タイマーも動いていなかった。非管理者ユーザーに必要なUID・GIDの範囲と、CPU・メモリ・プロセス数の委譲設定は存在した。ユーザーの常駐サービスは未起動。配備用VMの分離も再確認した。[診断の変更](https://github.com/AtsushiHosaka/pals-release-ops/pull/22) [実機の診断](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48669590281)
+
+Dockerの署名済み索引を使い、Ubuntu 24.04 ARM64用の公式パッケージ4件のハッシュを照合した。Dockerとcontainerdの実行ファイル、配備用ユーザー向けの起動・設定スクリプトを計8件に絞った。ローカルで展開、再実行、ハッシュ不一致時の拒否を確認した。実機への転送と初回設定は、既存SSHの鍵署名を待っている。[Dockerのパッケージ案内](https://docs.docker.com/engine/install/ubuntu/) [rootlessの設定](https://docs.docker.com/engine/security/rootless/)
+
 ## seq44の変更候補
 
 稼働中のAPIを起点に、レビュー済みの接続プール変更だけを3ファイルに取り込んだ。緊急時は `PALS_DB_POOL_ENABLED=false` で従来の接続方式へ戻せる。Mac miniの必須API回帰は候補コミット `bb2c682` で3分11秒、変更前の基準コミット `e521733` で3分17秒。どちらもジョブの開始から終了までの時間で、キュー待ちや本番での配備時間は含まない。[候補PR](https://github.com/AtsushiHosaka/pals-api/pull/171) [候補CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526893395) [基準CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526566137)
