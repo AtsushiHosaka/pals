@@ -29,7 +29,7 @@ as_user() {  # as_user <worker pid> <command...>: run like a hook of runner $U
   sudo -u "$U" env HOME="/home/$U" RUNNER_NAME="$U" PALS_CI_RUN_DIR="$PALS_CI_RUN_DIR" PALS_CI_ETC="$PALS_CI_ETC" \
     PALS_CI_STATE_DIR="$PALS_CI_STATE_DIR" PALS_CI_SELF_WORKER_PID="$w" \
     PALS_CI_FAKE_FREE_GB="${PALS_CI_FAKE_FREE_GB:-}" PALS_CI_FAKE_USED_PCT="${PALS_CI_FAKE_USED_PCT:-}" \
-    PALS_CI_FAKE_DOCKER_GB="${PALS_CI_FAKE_DOCKER_GB:-}" "$@"
+    PALS_CI_FAKE_DOCKER_GB="${PALS_CI_FAKE_DOCKER_GB:-}" PALS_CI_FAKE_AVAIL_MIB="${PALS_CI_FAKE_AVAIL_MIB:-}" "$@"
 }
 cleanup_all() {
   for p in "${workers[@]}"; do kill "$p" 2>/dev/null; done
@@ -47,7 +47,7 @@ mkdir -p "$PALS_CI_RUN_DIR/slots" "$PALS_CI_RUN_DIR/held" "$PALS_CI_ETC" "$PALS_
 chgrp "$PALS_CI_GROUP" "$PALS_CI_RUN_DIR/held"; chmod 1775 "$PALS_CI_RUN_DIR/held"
 touch "$PALS_CI_RUN_DIR/maint.lock" "$PALS_CI_RUN_DIR/slots/1.lock" "$PALS_CI_RUN_DIR/slots/2.lock"
 printf 'MAX_JOBS=2\nSLOT_WAIT_MAX_S=40\nSLOT_WAIT_LOG_S=2\n' > "$PALS_CI_ETC/ci.conf"
-export PALS_CI_FAKE_FREE_GB=500 PALS_CI_FAKE_USED_PCT=10 PALS_CI_FAKE_DOCKER_GB=1
+export PALS_CI_FAKE_FREE_GB=500 PALS_CI_FAKE_USED_PCT=10 PALS_CI_FAKE_DOCKER_GB=1 PALS_CI_FAKE_AVAIL_MIB=6000
 pc_load_conf
 mkdir -p "/home/$U/actions-runner/_work/_temp" "/home/$U/actions-runner/_diag"
 echo '{"agentName": "pals-ci-unit", "gitHubUrl": "https://github.com/example/unit"}' > "/home/$U/actions-runner/.runner"
@@ -136,6 +136,20 @@ sleep 6
 check "all slots free after the jobs complete" [ "$(find "$PALS_CI_RUN_DIR/held" -type f | wc -l)" = 0 ]
 check "no slot holder left" bash -c '! pgrep -f "[p]als-ci-slot-holder" >/dev/null'
 for p in "$a" "$c" "$d" "$e"; do kill "$p" 2>/dev/null; done
+
+# 4b. memory admission ------------------------------------------------------------------------------
+check "a release runner wants more memory than a pr runner" [ "$(pc_mem_need_mib x-rel-mini)" -gt "$(pc_mem_need_mib x-pr-mini)" ]
+printf 'MEM_WAIT_MAX_S=8\n' >> "$PALS_CI_ETC/ci.conf"
+m="$(fake_worker)"
+PALS_CI_FAKE_AVAIL_MIB=100 as_user "$m" "$VM/hooks/job-started.sh" > /tmp/pals-ci-unit-m.log 2>&1 &
+mpid=$!
+sleep 3
+check "a job waits while memory is short, even with free slots" bash -c "kill -0 $mpid && [ \$(find $PALS_CI_RUN_DIR/held -type f | wc -l) = 0 ]"
+check "...and says so" grep -q 'waiting for memory' /tmp/pals-ci-unit-m.log
+wait "$mpid"
+check "...and starts after MEM_WAIT_MAX_S" grep -q 'starting with low memory' /tmp/pals-ci-unit-m.log
+as_user "$m" "$VM/hooks/job-completed.sh" >/dev/null 2>&1; sleep 6; kill "$m" 2>/dev/null
+check "the job's memory peak is logged" bash -c 'journalctl -t pals-ci-job-mem --since "-1 min" --no-pager | grep -q machine_peak_mib='
 
 # 5. disk thresholds ---------------------------------------------------------------------------------
 r="$(PALS_CI_FAKE_FREE_GB=20 pc_pressure_reason)";  check "free < MIN_FREE_GB is pressure ($r)" grep -q 'free=20GB<40GB' <<<"$r"

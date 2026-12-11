@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # ACTIONS_RUNNER_HOOK_JOB_STARTED: runs as the runner user before the first step of every job.
 #  1. remove what a fresh GitHub-hosted runner would never carry over (~/pytest-*, the pals-agent sibling symlink);
-#  2. wait for one of MAX_JOBS machine-wide slots (flock), so the machine never runs more jobs than it can hold;
+#  2. wait for one of MAX_JOBS machine-wide slots (flock) and, for at most MEM_WAIT_MAX_S, for enough free memory
+#     in the VM, so the machine never runs more jobs than it can hold;
 #  3. if the disk is under pressure, clean up before the job starts (docker only when no other job runs).
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -41,14 +42,22 @@ else
     exit 1
   fi
   start="$(pc_now)"; last_log=0; got=""
+  need="$(pc_mem_need_mib "$runner")"; mem_since=""
   while :; do
-    for i in $(seq 1 "$MAX_JOBS"); do
-      lock="$slots/$i.lock"
-      [ -r "$lock" ] || continue
-      exec 9<"$lock"   # no 2>/dev/null here: on `exec` it would silence the rest of the script
-      if flock -n 9; then got="$i"; break; fi
-      exec 9<&-
-    done
+    avail="$(pc_mem_available_mib)"; short=""
+    if [ -n "$avail" ] && [ "$avail" -lt "$need" ]; then
+      [ -n "$mem_since" ] || mem_since="$(pc_now)"
+      [ $(( $(pc_now) - mem_since )) -lt "$MEM_WAIT_MAX_S" ] && short=1
+    fi
+    if [ -z "$short" ]; then
+      for i in $(seq 1 "$MAX_JOBS"); do
+        lock="$slots/$i.lock"
+        [ -r "$lock" ] || continue
+        exec 9<"$lock"   # no 2>/dev/null here: on `exec` it would silence the rest of the script
+        if flock -n 9; then got="$i"; break; fi
+        exec 9<&-
+      done
+    fi
     [ -n "$got" ] && break
     now="$(pc_now)"
     if [ $((now - start)) -ge "$SLOT_WAIT_MAX_S" ]; then
@@ -57,7 +66,11 @@ else
       exit 1
     fi
     if [ $((now - last_log)) -ge "$SLOT_WAIT_LOG_S" ]; then
-      pc_log "$C" "waiting for a job slot: $MAX_JOBS in use by $(cat "$held"/* 2>/dev/null | awk '{print $1}' | tr '\n' ' ')(waited $((now - start))s)"
+      if [ -n "$short" ]; then
+        pc_log "$C" "waiting for memory: ${avail}MiB available, ${need}MiB wanted (waited $((now - start))s)"
+      else
+        pc_log "$C" "waiting for a job slot: $MAX_JOBS in use by $(cat "$held"/* 2>/dev/null | awk '{print $1}' | tr '\n' ' ')(waited $((now - start))s)"
+      fi
       last_log="$now"
     fi
     sleep 5
@@ -73,14 +86,26 @@ else
   # The lock lives as long as fd 9 is open. Hand it to a detached holder that keeps it until the job-completed hook
   # removes the marker or the worker exits (crash, cancel). RUNNER_TRACKING_ID is dropped so the runner's orphan
   # cleanup does not end the holder early; it ends by itself within 5 s of the job.
+  # The holder also samples the machine's memory (every process and container in it, page cache included) and logs the
+  # highest value when the job ends: `journalctl -t pals-ci-job-mem`. With two jobs in the machine it covers both.
+  job="runner=$runner repo=${GITHUB_REPOSITORY:-?} job=${GITHUB_JOB:-?} run=${GITHUB_RUN_ID:-?}"
   # shellcheck disable=SC2016
   setsid env -u RUNNER_TRACKING_ID bash -c '
-    while [ -f "$1" ] && [ -d "/proc/$2" ] && [ "$(awk "{print \$2}" "$1" 2>/dev/null)" = "$2" ]; do sleep 5; done
+    peak=0; jobs=0
+    while [ -f "$1" ] && [ -d "/proc/$2" ] && [ "$(awk "{print \$2}" "$1" 2>/dev/null)" = "$2" ]; do
+      v="$(cat /sys/fs/cgroup/memory.current 2>/dev/null)"; [ "${v:-0}" -gt "$peak" ] && peak="$v"
+      n="$(ls "${1%/*}" | wc -l)"; [ "$n" -gt "$jobs" ] && jobs="$n"
+      sleep 5
+    done
     [ "$(awk "{print \$2}" "$1" 2>/dev/null)" = "$2" ] && rm -f "$1"
-    exit 0' pals-ci-slot-holder "$marker" "$worker" </dev/null >/dev/null 2>&1 &
+    logger -t pals-ci-job-mem -- "$3 machine_peak_mib=$((peak / 1048576)) max_jobs_seen=$((jobs))" 2>/dev/null
+    exit 0' pals-ci-slot-holder "$marker" "$worker" "$job" </dev/null >/dev/null 2>&1 &
   exec 9<&-
   waited=$(( $(pc_now) - start ))
   pc_log "$C" "runner $runner got job slot $got/$MAX_JOBS (waited ${waited}s)"
+  if [ -n "$avail" ] && [ "$avail" -lt "$need" ]; then
+    pc_log "$C" "starting with low memory after ${MEM_WAIT_MAX_S}s: ${avail}MiB available, ${need}MiB wanted"
+  fi
 fi
 
 # 3. disk pressure -----------------------------------------------------------------------------

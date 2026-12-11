@@ -103,7 +103,7 @@ case "$cmd" in
     else
       need_running "$what"
       if [ -n "${2:-}" ]; then orb -m "$what" -u root journalctl -u "$2" -n 200 --no-pager
-      else orb -m "$what" -u root journalctl -t pals-ci-health -t pals-ci-cleanup -t pals-ci-job-started -t pals-ci-job-completed -n 200 --no-pager
+      else orb -m "$what" -u root journalctl -t pals-ci-health -t pals-ci-cleanup -t pals-ci-job-started -t pals-ci-job-completed -t pals-ci-job-mem -n 200 --no-pager
       fi
     fi
     ;;

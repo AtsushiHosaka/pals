@@ -16,6 +16,7 @@ pc_load_conf() {
   # shellcheck disable=SC1091
   [ -r "$PALS_CI_ETC/ci.conf" ] && . "$PALS_CI_ETC/ci.conf"
   : "${MAX_JOBS:=2}" "${SLOT_WAIT_MAX_S:=7200}" "${SLOT_WAIT_LOG_S:=60}"
+  : "${MIN_AVAIL_MIB_RELEASE:=2048}" "${MIN_AVAIL_MIB_PR:=1024}" "${MEM_WAIT_MAX_S:=180}"
   : "${MIN_FREE_GB:=40}" "${MAX_USED_PCT:=85}" "${DOCKER_MAX_GB:=30}" "${DOCKER_KEEP_HOURS:=24}"
   : "${ORPHAN_CONTAINER_HOURS:=12}" "${TMP_MAX_DAYS:=1}" "${PYTEST_MAX_DAYS:=1}" "${DIAG_MAX_DAYS:=7}"
   : "${ACTIONS_MAX_DAYS:=14}" "${CLOCK_MAX_DRIFT_S:=5}" "${CLOCK_MAX_DRIFT_GITHUB_S:=60}" "${LISTENER_STALE_S:=7200}" "${RESTART_MIN_INTERVAL_S:=900}"
@@ -31,6 +32,19 @@ pc_log() {
 }
 
 pc_now() { date +%s; }
+
+# MemAvailable of the whole VM in MiB, or empty when unknown. Test override: PALS_CI_FAKE_AVAIL_MIB.
+pc_mem_available_mib() {
+  if [ -n "${PALS_CI_FAKE_AVAIL_MIB:-}" ]; then printf '%s\n' "$PALS_CI_FAKE_AVAIL_MIB"; return 0; fi
+  awk '/^MemAvailable:/ {printf "%d\n", $2/1024}' /proc/meminfo 2>/dev/null
+}
+# MiB that must be available before the runner <name> may start a job.
+pc_mem_need_mib() {
+  case "$1" in
+    *-pr|*-pr-*) printf '%s\n' "$MIN_AVAIL_MIB_PR" ;;
+    *) printf '%s\n' "$MIN_AVAIL_MIB_RELEASE" ;;
+  esac
+}
 
 # The Runner.Worker that started this process (a hook's ancestor), or empty.
 pc_self_worker_pid() {

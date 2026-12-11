@@ -13,14 +13,16 @@ MacBook（gh でログイン済み）                 Mac mini（M1 / 16 GB / 49
       一覧、削除）はここで gh を使う            └─ OrbStack VM（上限 8 GiB / 4 CPU）
     ・token は ssh の標準入力で machine へ            ├─ machine pals-ci-1（docker.io 独立）
                                                       │    infra-rel / api-rel / web-rel（-mini）
-                                                      └─ machine pals-ci-2（docker.io 独立）
-                                                           infra-pr / api-pr / web-pr / infra-rel2（-mini）
+                                                      ├─ machine pals-ci-2（docker.io 独立）
+                                                      │    infra-pr / api-pr / web-pr / infra-rel2（-mini）
+                                                      └─ machine pals-ci-3（docker.io 独立）
+                                                           infra-rel3（-mini）
 ```
 
 | 場所 | 中身 |
 | --- | --- |
 | `config/machines.conf` | machine ごとの CPU・メモリ・ディスク上限と同時ジョブ数（`max_jobs`） |
-| `config/runners.conf` | ランナー 7 個（machine、repo、名前、追加ラベル、Linux ユーザー、docker、sudo） |
+| `config/runners.conf` | ランナー 8 個（machine、repo、名前、追加ラベル、Linux ユーザー、docker、sudo） |
 | `config/legacy.conf` | 置き換える MacBook 側のランナー 10 個（切り替えと片付けに使う） |
 | `bin/ci-mini` | MacBook で打つ統括 CLI |
 | `host/` | Mac mini 側。`mini.sh`（ci-mini から呼ばれる）、`ci-watchdog.sh`、`notify.sh`、`host-setup.sh`（sudo で 1 回）、`install-watchdog.sh` |
@@ -30,7 +32,7 @@ MacBook（gh でログイン済み）                 Mac mini（M1 / 16 GB / 49
 ラベルは現行と同じ `pals-release` と `pals-pr` です。workflow は変えません。ランナー名は移行中に旧ランナーと衝突しないよう `-mini` を付けています。
 古い `pals` ラベルだけのランナー 3 個（`pals-ci-infra`、`pals-ci-api`、`pals-ci-web`）は、各 repo の直近 60 run でジョブを取っていなかったので移しません。
 
-pals-infra のリリース用ランナーを 2 つの machine に分けているのは、`tests/host_harness/run.sh` が固定タグの image
+pals-infra のリリース用ランナーを machine ごとに 1 個に分けているのは、`tests/host_harness/run.sh` が固定タグの image
 （`pals-infra-host-harness:local`）を build・削除するためです。同じ docker エンジンで harness のジョブが 2 つ走ると互いを壊します。
 
 ## 設定（MacBook）
@@ -47,8 +49,12 @@ Mac mini の非ログイン ssh では `orb` が PATH にありません。ス�
 ## 資源の上限
 
 - OrbStack 全体: メモリ 8 GiB、CPU 4（`host-setup.sh`）。Mac mini は 16 GB で、2026-12-05 時点で swap を 5 GB 中 4.2 GB 使っていました。
-- machine ごと: CPU 3、メモリ 4 GiB、ディスク 60 GiB（`orb create` の上限）。
-- 同時ジョブ数: machine ごとに 2（`max_jobs`）。1 だと、長い job の後ろで待つ短い job が workflow の `timeout-minutes`（待ち時間も数える）に達して cancel される（2026-12-05 の pals-webfront で実際に起きた）ので 2 にしています。job-started hook が `flock` のスロットを取るまで待ち、待っている間は 60 秒ごとにジョブのログへ書きます。
+- machine ごと: CPU 3、メモリ 4 GiB、ディスク 60 GiB（pals-ci-3 は 40 GiB）。いずれも `orb create` の上限です。
+- メモリの受け入れ制限: job-started hook は、VM 全体の `MemAvailable` がリリース用で 2048 MiB、PR 用で 1024 MiB に満たない間はスロットを取りません。
+  待ちは `timeout-minutes` に数えられるので、180 秒（`MEM_WAIT_MAX_S`）で打ち切って開始します。同時に始まる job は同じ空きを見るため、厳密な上限ではありません。
+- pals-infra のリリース用の同時実行は 3（各 machine に 1 ランナー）。VM は空きで 1.9 GiB を使い、このランナーのピークは 1.7 GiB（2026-12-11 実測）なので、4 は載りません。
+- job ごとのメモリは `bin/ci-mini logs <machine>` の `pals-ci-job-mem`（machine 全体のピーク）で確認します。
+- 同時ジョブ数: pals-ci-1 と pals-ci-2 は 2、pals-ci-3 は 1（`max_jobs`）。1 だと、長い job の後ろで待つ短い job が workflow の `timeout-minutes`（待ち時間も数える）に達して cancel される（2026-12-05 の pals-webfront で実際に起きた）ので 2 にしています。job-started hook が `flock` のスロットを取るまで待ち、待っている間は 60 秒ごとにジョブのログへ書きます。
   2 時間待っても空かなければ、そのジョブを理由つきで失敗させます（`SLOT_WAIT_MAX_S`）。
 - ランナーの systemd service には `Restart=always`、`RestartSec=10`、`TasksMax=4096` を drop-in で付けています。
 - swap: OrbStack の VM が zram とディスク swap を持っているので、machine の中には追加しません。
