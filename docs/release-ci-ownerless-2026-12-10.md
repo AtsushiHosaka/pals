@@ -16,6 +16,8 @@ InfraのPR #508では、差分判定から必須チェックの成功まで8分5
 
 CI専用のPR #507をマージし、Infraの `main` に、GitHub Actions発行の `infra-pr-regression` を必須として設定した。同じリポジトリのPRでは、`docs/` 配下のMarkdownのみの変更に軽量チェックを使い、その他の変更では4つの回帰を実行する。[Infra #507](https://github.com/AtsushiHosaka/pals-infra/pull/507)
 
+12月11日に、Infraの `main` もPR経由に統一した。seq44のAPI統合先と現行Webの配備元でも、PRとGitHub Actionsの必須回帰を管理者に適用する設定を確認した。3ブランチとも必須承認数は0件である。[進捗の記録](https://github.com/AtsushiHosaka/pals/issues/596)
+
 現行の `main` 向けPRでも、APIの実PostgreSQLとTLSを使う回帰が12分05秒、WebのChromiumと本番ビルドを含む回帰が4分02秒で通った。どちらもジョブの開始から終了までの時間で、PRのキュー待ちは含まない。成功したコミットを照合して、CIの変更をマージした。[API #170の実行](https://github.com/AtsushiHosaka/pals-api/actions/runs/48515821780) [Web #124の実行](https://github.com/AtsushiHosaka/pals-webfront/actions/runs/48515822420)
 
 ## seq43αの受入条件
@@ -76,10 +78,56 @@ seq43αが引き継ぐ現行4イメージを本番レジストリで確認し、
 
 本番に固定SSM文書29件を追加し、既存分を含む30件の番号とハッシュを照合した。初回にAWSが拒否した12件は、入力の上限を保ったまま書き直した。観測用の固定Lambdaは未登録候補を拒否した。受入専用の無料枠確認はHTTP 403で停止し、一時セッションを失効させた。[本番登録の記録](https://github.com/AtsushiHosaka/pals/issues/596#issuecomment-7589740791) [修正後のMac mini回帰](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48568305625/job/149229268579)
 
+## 実行IDから署名と最終確認までをつなぐ
+
+準備、候補への署名、2台分のカタログ署名、最終計画の照合を実行ID一つで起動する `release-approved.yml` を、配備管理リポジトリに取り込んだ。各ジョブは管理者が保護した承認ファイルと直前の結果を照合する。今回の最終ジョブは照合までで、切替の起動にはつないでいない。[配備管理 #12](https://github.com/AtsushiHosaka/pals-release-ops/pull/12) [取り込み後の回帰](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48635155495)
+
+取り込み後の `7814433` で、Mac miniの配備用VMの分離確認が7秒で通った。配備用ユーザーに管理者の承認ファイルを書き換える権限がなく、Mac本体のユーザーディレクトリや固定のAWS資格ファイルがないことを確認した。分離確認ではAWS資格を発行していない。[配備用VMの確認](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48635396072)
+
+Infraの `57b10d5` はMac miniの回帰4件と必須チェックを通過した。差分判定の開始から必須チェックの完了まで10分25秒だった。これはCIの所要時間で、本番の切替と機能受入は未実施。[Mac miniの回帰](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48633645436)
+
+準備ロールの初回更新は、AWSの信頼ポリシー上限2,048文字を超えたため拒否された。4つの実行元で共通する条件を一つにまとめた結果、同じ条件が1,263文字に収まった。変更前の設定が維持されていることを本番から読み戻し、修正後は読み取りの計画まで確認した。[修正コミット](https://github.com/AtsushiHosaka/pals-infra/commit/d399976) [AWS IAMの上限](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html)
+
+署名前の下書き計画とホスト確認を自動化した。期限切れの観測は取り直し、ホストの拒否や読み取り失敗があれば署名前に止まる。取り込み後の回帰を確認し、本番IAMの既存3ロールに固定ワークフローの参照4件を追加した。役割ごとの新旧の参照をAWSから読み戻した。新しい経路での候補署名と切替は未実施。[配備管理 #13](https://github.com/AtsushiHosaka/pals-release-ops/pull/13) [設定の確認](https://github.com/AtsushiHosaka/pals/issues/596#issuecomment-7599592569)
+
+オーナー取得と中止に使う固定SSM文書5件を本番に公開し、各文書の番号と本文を照合した。中止専用の3ロールとP-256鍵も、操作権限を付ける前の状態で読み戻した。現行の配備ロールで12通りの対象と操作を権限シミュレーションにかけ、全件が拒否された。文書の起動と、通常配備・復旧を組み合わせた排他試験は未実施。[公開と照合の記録](https://github.com/AtsushiHosaka/pals/issues/596#issuecomment-7600220144)
+
+カタログの登録を最終計画の確認より前に済ませ、登録したS3オブジェクトの版を固定する処理を追加した。本番の既存発行ロール1件に、版を固定した実行元を1つ追加した。AWSから読み戻し、元の実行元2つと操作権限が維持されていることを確認した。共有台帳1件には `dynamodb:BulkPutItems` の拒否だけを追加し、同じポリシーのほかの条件を維持した。[配備管理 #14](https://github.com/AtsushiHosaka/pals-release-ops/pull/14) [本番での確認](https://github.com/AtsushiHosaka/pals/issues/596#issuecomment-7601146563)
+
+Infraの `8a846791` のMac mini CIは、実行の作成から完了まで9分41秒だった。主検証ジョブの中では、プラン生成と配備の契約を確かめるステップに3分46秒かかった。本番の停止時間はまだ測定していない。[Mac miniのCI](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48649579986)
+
+Mac miniの `b11bec44` では、同じ定義をプランの各行で読み直す処理を除き、該当ステップが217秒になった。変更後のCI全体は11分33秒だった。主検証ジョブは実行作成の120秒後に始まり、変更前の17秒より待った。本番の配備時間は、CI実行の所要時間と別に測る。[変更後のMac mini CI](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48654102512)
+
+事前発行の修正では、事前計画に最終計画専用の項目がない場合にも、計画のハッシュと両ホストの署名を照合できるようにした。修正版を反映し、本番の発行ロールに設定した固定参照1件をAWSから読み戻した。公開済みの版を再利用する変更も配備管理に取り込んだ。Mac miniでタイマーの配置と発行自体を試す作業が残る。[修正 #15](https://github.com/AtsushiHosaka/pals-release-ops/pull/15) [再利用 #17](https://github.com/AtsushiHosaka/pals-release-ops/pull/17)
+
+任意のシェル実行に依存していたホスト観測に、固定の読み取り専用SSM文書と観測Lambdaの第3版を追加した。AWSの管理用セッションで、第3版から本番のcontrolとcomputeがともに読み取れることを確認した。配備専用ロールからの呼び出しは、関連するCIと権限の照合後に試す。[固定観測の候補CI](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48656523049)
+
+本番の準備ロールに第3版の呼び出しと、4つの保管先からのイメージ読み取りを追加した。IAMシミュレーションでは、期待どおり10件が許可され、別の観測版、別の保管先、直接のSSM操作、署名、イメージ書き換えなど10件が拒否された。配備用VMから同じロールを使う試験は未実施。[準備ロールの候補CI](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48658791439)
+
+Mac miniの配備用VMを7秒のジョブで診断した。管理者権限や固定AWS資格のない状態を確認した。カタログ用タイマーと、配備ユーザー専用の標準Dockerソケットは利用できなかった。前任の入力10ファイルは配置済みで、別のジョブで組み立てだけを検証している。[VMの診断](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48660175559) [組み立ての試験](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48577705592)
+
+署名前の承認を1つにまとめる処理と、署名後に最初の計画を生成する処理を配備管理へ取り込んだ。組み立て・署名・カタログ署名・最終照合で承認形式を揃える修正を別のPRに出した。呼び出し元の参照は、配備用VMと権限の準備後に切り替える。[承認の共通化](https://github.com/AtsushiHosaka/pals-release-ops/pull/16) [固定参照の修正](https://github.com/AtsushiHosaka/pals-release-ops/pull/19)
+
+承認済みの4イメージを署名前に配備用VMへ取得する処理を実装した。署名後にイメージが消えても、同じ承認と署名を照合し、初回計画から再開する。Infraの `11d0ddfe` はMac miniの必須CIを9分46秒で通過した。配備管理の回帰も通過し、本番の準備・マニフェスト署名・カタログ署名の3ロールに、この版の担当ジョブだけを追加した。適用前後にロールIDと信頼条件をAWSから読み戻した。配備用VMからの実行は初回設定後に確認する。[再開の修正](https://github.com/AtsushiHosaka/pals-release-ops/pull/20) [Infraの回帰](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48664518670)
+
+次のCI短縮では、プログラムを起動する前に照合したGitコミットを記録にも使い、直後の二重読み取りを外した。同じローカルのフリーズ回帰26件で、Gitの呼び出しは6,188回から5,060回に減った。両方で26件が通過した。Mac miniの各1回の比較では計画工程が212秒から202秒、CI全体が586秒から580秒になった。本番配備時間は未計測。[Infraの変更](https://github.com/AtsushiHosaka/pals-infra/commit/522238c8) [変更後のMac mini回帰](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48666340475)
+
+配備の入口では、組み立てと署名の前に、実際のMac mini配備用VMで前提を確認する。以前の組み立て用候補を指定した実機試験では、Python、Docker、Terraform、タイマー、候補の設定の不足を11秒でまとめて報告し、終了コード1で停止した。署名で使うDockerの検査も署名前に呼ぶようにしたが、この試行では候補の設定が揃わず未実行。AWS資格の発行、署名、本番切替は行っていない。[配備の入口](https://github.com/AtsushiHosaka/pals-release-ops/pull/21) [実機の停止記録](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48675054634)
+
+配備用VMはUbuntu 24.04 ARM64。必要なUID・GIDの範囲と委譲設定はあるが、ユーザーの常駐サービスは未起動。署名済みの公式パッケージから、対応するRootlessKitを含むDockerを用意した。Pythonの依存ライブラリ、Terraform、既存タイマーと一括で設定できる。展開と再実行、転送が途中で切れた場合の停止をローカルで確認した。実機への適用には、既存の管理SSH鍵の承認が必要。[実機の構成](https://github.com/AtsushiHosaka/pals-release-ops/actions/runs/48669590281)
+
+切替後に受入する方式では、過去の停止時間から通知窓を見積もって拒否する判定を、署名、切替開始、DB切替許可の3か所から外した。従来の判定で拒否された2つのケースは、修正後の切替テストを通過した。実際の通知期限と、切替前後の復旧処理は確認を続ける。変更はInfraのPRに反映し、本番適用は未実施。[オーナーの決定](https://github.com/AtsushiHosaka/pals/issues/628) [変更と回帰](https://github.com/AtsushiHosaka/pals-infra/pull/509)
+
+計画テストを他のInfra回帰と並行させた。Mac miniでPRの実行作成からマージに必要なチェックの完了まで、分割前は9分39秒、分割後は8分36秒だった。両方のテストの成功を必須にし、対象のテストは維持した。各1回の計測で、キュー待ちを含む。[分割前](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48666340475) [分割後](https://github.com/AtsushiHosaka/pals-infra/actions/runs/48674748693)
+
 ## seq44の変更候補
 
 稼働中のAPIを起点に、レビュー済みの接続プール変更だけを3ファイルに取り込んだ。緊急時は `PALS_DB_POOL_ENABLED=false` で従来の接続方式へ戻せる。Mac miniの必須API回帰は候補コミット `bb2c682` で3分11秒、変更前の基準コミット `e521733` で3分17秒。どちらもジョブの開始から終了までの時間で、キュー待ちや本番での配備時間は含まない。[候補PR](https://github.com/AtsushiHosaka/pals-api/pull/171) [候補CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526893395) [基準CI](https://github.com/AtsushiHosaka/pals-api/actions/runs/48526566137)
 
+`bb2c682` のARM64イメージを、隔離したPostgreSQL 16にTLS 1.3で接続した。`PALS_ENV=prod` の既定値では、連続した24回の読み取りで2接続を使った。明示的に無効化すると24回で24接続だった。どちらの設定でも、保存した行を読み直せた。途中で中断した書き込みは残らず、試験用DBとネットワークも削除した。本番の負荷やレスポンス時間は未計測。
+
 ## 過去の停止を延ばした箇所
 
 前の切替記録では、通知抑制の開始からDBの切替許可まで195秒だった。その直後の観測失敗で手順が止まり、前進修復を始めた後も各操作の前に本番状態を読み直した。接続先の再登録が終わったのは通知抑制の開始から1,709秒後だった。受入リクエストは再登録より後に送っている。今回のセッション自動化は人の待ち時間を減らす。停止時間の短縮は、切替の復旧経路を別に測って判定する。[切替停止の原因記録](https://github.com/AtsushiHosaka/pals/issues/564)
+
+新しい復旧処理でも、段階が成功した時点ではリースが残る。ローカルで、同じ候補の直後の段階が満了直前まで拒否されることを再現した。各リースは最低650秒で、3段階の初段開始から最終段開始までは最低1,300秒かかる。前の段階の実行時間もこの間隔に含む。短縮するには、完了した操作と書き込みの排他を照合し、直後の段階へリースを渡す処理が必要になる。[復旧リースの実装](https://github.com/AtsushiHosaka/pals-infra/blob/aa1588564f9d1fe523be4f03bc1476ea2eba5378/host/private-runtime/release_restore_lease.py#L296)

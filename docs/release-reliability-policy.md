@@ -39,11 +39,19 @@ Before removing traffic, verify all prerequisites and a workable recovery plan. 
 
 Reusable release code belongs in the owning repository. Freeze the exact executing driver revision/hash and arguments, not only generated artifacts. Changing it during a cutover requires renewed affected verification; a comment claiming approval is not approval evidence.
 
-For a planned sole-target cutover, the v2 controller requires its frozen notification-window helper and contract. It targets only the exact incident 5xx alarm, verifies the actual account/configuration and active one-time mute, and fixes an AWS-enforced expiry of at most twenty minutes (1200 s; owner decision 2026-11-25, pals#509). It retains metrics, alarm evaluation and all other alarms; no open-ended disable/re-enable is allowed. Failure attempts early cancellation. Healthy restoration may shorten the remaining tail to at most three minutes without extending the original deadline. Overrun restores notifications and fails acceptance, while compatible, independently checked recovery can continue. Local fault injection and dedicated notification probes must not manufacture production ALB failures. See [the observed causes and limits](release-5xx-cause-and-control-2026-11-09.md); code/CI success does not establish live AWS activation, expiration or notification delivery.
+For a planned sole-target cutover, the v2 controller requires its frozen notification-window helper and contract. It targets only the exact incident 5xx alarm and verifies the actual account, configuration and active one-time mute. The 2026-11-25 decision set the limit for the earlier release path to twenty minutes (1,200 s; pals#509). For the post-cutover acceptance path, use the limit below. It retains metrics, alarm evaluation and all other alarms; no open-ended disable/re-enable is allowed. Failure attempts early cancellation. Healthy restoration may shorten the remaining tail to at most three minutes without extending the original deadline. Overrun restores notifications and fails acceptance, while compatible, independently checked recovery can continue. Local fault injection and dedicated notification probes must not manufacture production ALB failures. See [the observed causes and limits](release-5xx-cause-and-control-2026-11-09.md); code/CI success does not establish live AWS activation, expiration or notification delivery.
 
 The owner approved up to 1,800 s for the primary candidate of the seq42 work item. The reviewed code applies it only to the candidate numbered 39 whose `previous_manifest_sha256` is the serving predecessor P's (number 38) manifest hash; it does not pin artifacts, recipes, verifiers or `schema_version`. That behavior is pals-infra#452, which is only in the stacked pals-infra branch; it applies once the pinned pals-infra contains #452, and until then the limit stays 1,200 s. The T0 final pin PR re-pins pals-infra (with #452), pals-api and Web. A standby S continues inside the window A opened; a cycle of S alone stays at 1,200 s, because a manifest with `standby_of` is outside the exception. The ordinary release checks and the recovery budget still apply. [Owner decision](https://github.com/AtsushiHosaka/pals/issues/509#issuecomment-7182144771); [P-to-39 chain](https://github.com/AtsushiHosaka/pals/issues/509#issuecomment-7208096283)
 
 2026-11-14のオーナー承認により、seq30に限り、指定した5xxアラームの通知抑制の上限を1500秒（25分）とする。seq29の利用停止実測847秒と引き継ぎの計画を踏まえ、600秒を維持する案は今回採用しない。AWSによる期限の強制、適用前の有効状態の確認、失敗時の早期取消、生メトリクス・評価・他のアラームの維持は引き続き必須とする。利用停止15分以内という受け入れ条件は変更しない。seq31以降への包括承認ではない。判断の記録は[pals#379](https://github.com/AtsushiHosaka/pals/issues/379#issuecomment-6870562063)にある。
+
+### seq43αの切替後受入経路
+
+`acceptance.mode=post_cutover` を使う配備では、予備候補Sと過去の停止実測で通知枠の長さを判定する事前条件を廃止する。対象の5xxアラーム1件の通知抑制はAWSが期限を強制し、上限は600秒とする。ALBの登録を解除する前に、対象と抑制設定が有効なことを照合する。期限到達時は通知を再開し、必要な復旧は継続する。[オーナー決定 #628](https://github.com/AtsushiHosaka/pals/issues/628)
+
+変更範囲ごとのPR CIと、署名前の候補・資格・本番の読み取り確認を通す。切替前に前任が稼働中でDBの切替許可処理が止まっていることを確かめる。許可前の失敗では安全を確認して前任を復元し、許可後は候補を修復して再登録する。通常配備と復旧の書き込みを同時に行えないことも実環境で確認する。
+
+配備VMが短命の資格を取得し、切替と後片付けを終えてから受入専用ユーザーのセッションを発行する。本番へ1件送信し、回答の完了、保存、表示、再読み込み後の履歴まで確認する。通信が途切れた場合は同じ要求の結果を追跡する。実際の切替と受入の証拠は進行記録に残す。[実装と進捗 #596](https://github.com/AtsushiHosaka/pals/issues/596)
 
 ## 候補固定後の変更と担当（#455、#450の再発防止）
 
@@ -69,6 +77,8 @@ The owner approved up to 1,800 s for the primary candidate of the seq42 work ite
 | 取り込まなかったもの | 同時期に提案され、次便へ回した変更 |
 
 ### 事前 rehearsal と当日の凍結（#475、オーナー決定 2026-11-24）
+
+毎回の rehearsal を求める以下の手順は従来の配備経路に適用する。切替後受入経路では、変更範囲に応じてPR CIで回帰を確認し、切替直前は本番固有の前提を照合する。
 
 根拠は、seq33〜seq40 で、gate と preflight の条件を「リリース当日に、実環境で初めて通しで運転した」ため、約5回（worker の鎖の段数、session と復旧 permit、fence と broker、sudo・SSO・IAM の窓）失敗した事実である。そのたびに infra の PR、重い CI、マージ、候補の作り直しと署名、host 準備、capture の周回が入り、capture と freeze の期限が切れた。
 
