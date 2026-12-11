@@ -1,5 +1,6 @@
 """GitHub check selection policy; transport is outside these unit tests."""
 import importlib.util
+import re
 import unittest
 from pathlib import Path
 
@@ -71,6 +72,22 @@ class SourceChecksTest(unittest.TestCase):
         rows = C.check_sources(new, old, fetch)
         self.assertEqual(calls, [("pals-api", "b" * 40)])
         self.assertEqual(sum(row["status"] == "actual_required_check_passed" for row in rows), 1)
+
+
+class SignGateCheckNamesTest(unittest.TestCase):
+    """The release sign gate (pals-infra, scripts/release_sign_gate.py: CI_WORKFLOW and CI_MINIMUM) requires these two checks of the release commit.
+    A job renamed, computed, made a matrix or skipped on a push makes the release impossible to sign. Changing them needs the pals-infra change first."""
+
+    def test_a_push_produces_the_checks_the_release_sign_gate_requires(self):
+        text = (Path(__file__).resolve().parents[2] / ".github/workflows/pals-scripts-pr.yml").read_text()
+        body = text.split("\njobs:\n", 1)[1]
+        parts = re.split(r"^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$\n", body, flags=re.M)
+        jobs = dict(zip(parts[1::2], parts[2::2]))
+        self.assertLessEqual({"repository-safety", "release-acceptance-contracts"}, set(jobs))
+        for job_id, block in jobs.items():
+            with self.subTest(job=job_id):
+                self.assertIsNone(re.search(r"^    (name|if|strategy|needs):", block, re.M))
+        self.assertRegex(text, r"(?m)^  push:\n    branches: \[[^\]]*\bmain\b")
 
 
 if __name__ == "__main__":
