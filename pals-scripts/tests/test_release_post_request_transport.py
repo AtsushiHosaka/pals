@@ -215,6 +215,8 @@ class FakeApi:
                     return self.reply(503, {"error": {"code": "unavailable"}}, bound=False)
                 if api.quote_mode == "503_no_plan":
                     return self.reply(503, {"error": {"code": "token_accounting_unavailable"}})
+                if api.quote_mode == "no_plan":
+                    return self.reply(409, {"error": {"code": "token_plan_required"}})
                 if api.quote_mode == "409":
                     return self.reply(409, {"error": {"code": "token_quote_plan_changed"}})
                 quote = str(uuid4())
@@ -486,6 +488,12 @@ class WireTests(Base):
         self.assertEqual({k: v for k, v in self.api.bodies[0].items() if k != "quote_id"}, create)
         self.assertRegex(self.api.bodies[0]["quote_id"], UUID_PATH)
         self.assertEqual((self.api.quotes, len(self.api.requests)), ({}, 1))  # the quote was consumed once
+
+    def test_account_without_a_token_plan_creates_once_without_a_quote(self):
+        self.api.quote_mode = "no_plan"
+        self.run_once(self.transport(), scenario(max_utilization_tokens=100000))
+        self.assertEqual((len(self.api.quote_bodies), len(self.api.posts()), len(self.api.requests)), (1, 1, 1))
+        self.assertNotIn("quote_id", self.api.bodies[0])
 
     def test_quote_rejection_is_definitive_and_precedes_the_paid_call(self):
         self.api.require_quote, self.api.quote_mode = True, "409"
