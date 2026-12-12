@@ -8,6 +8,15 @@ SLOT_WAIT_MAX_S=7200
 # How often a waiting job prints that it is waiting (seconds).
 SLOT_WAIT_LOG_S=60
 
+# Memory admission: a job takes a slot only while the VM has this much MemAvailable (MiB). /proc/meminfo inside a
+# machine shows the whole OrbStack VM, so this also sees the jobs of the other machines. Runners named *-pr-* are the
+# light ones. It is a soft limit: two jobs that start together both see the same free memory.
+MIN_AVAIL_MIB_RELEASE=2048
+MIN_AVAIL_MIB_PR=1024
+# The wait happens inside the job and counts against its timeout-minutes (the shortest is 5), so after this many
+# seconds the job starts anyway and says so.
+MEM_WAIT_MAX_S=180
+
 # Disk pressure: any one of these starts the aggressive cleanup.
 # Inside an OrbStack machine `df /` shows the whole shared VM disk, so the host watchdog's flag
 # (/run/pals-ci/host-pressure, from the Mac's free space) is the main signal; the df rules are a backstop.
