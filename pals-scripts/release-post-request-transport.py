@@ -252,14 +252,21 @@ class LiveTransport:
         code = error.get("code") if isinstance(error, dict) else None
         return code if isinstance(code, str) and CODE.fullmatch(code) else ""
 
-    def _quote(self, chat_id: str, create: dict[str, Any], maximum: int) -> str:
-        """A fresh single-use token quote for exactly this create, as the web client requests it."""
+    def _quote(self, chat_id: str, create: dict[str, Any], maximum: int) -> str | None:
+        """A fresh single-use token quote for exactly this create, as the web client requests it.
+
+        None means the session account is not on a token plan (409 token_plan_required): it takes no quote,
+        and the create is sent without one. A token-plan account sending that create is refused by the server.
+        """
         reply = self._free("POST", "/v1/billing/token-quotes", {
             "action": "create", "chat_id": chat_id, "request_id": None, "request": create,
             "max_utilization_tokens": maximum})
         self._need(reply is not None, "quote_unresolved")
         status, payload = reply["status"], reply.get("body")
         self._need(status not in {401, 403}, "session_not_authorized")
+        if status == 409 and self._error_code(payload) == "token_plan_required":
+            self._bound(reply)
+            return None
         if 400 <= status < 500:
             code = self._error_code(payload)
             raise self._refusal(f"quote_rejected_http_{status}" + (":" + code if code else ""))
@@ -317,7 +324,9 @@ class LiveTransport:
             body["generation_reasoning_effort"] = scenario["reasoning_effort"]
         quoted = "max_utilization_tokens" in scenario
         if quoted:  # free; a rejection here is definitive and precedes the paid call
-            body = {**body, "quote_id": self._quote(chat_id, body, scenario["max_utilization_tokens"])}
+            quote_id = self._quote(chat_id, body, scenario["max_utilization_tokens"])
+            if quote_id is not None:
+                body = {**body, "quote_id": quote_id}
         self._submitted = True
         try:
             reply = self._wire("POST", f"/v1/chats/{chat_id}/proof-requests", body)
