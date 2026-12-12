@@ -24,6 +24,11 @@ fake_worker() {  # starts a fake job; prints its pid
   setsid bash -c "exec -a /home/$U/actions-runner/bin/Runner.Worker sleep 600" </dev/null >/dev/null 2>&1 &
   p=$!; workers+=("$p"); sleep 0.3; echo "$p"
 }
+wait_for_log() {  # wait_for_log <file> <fixed text> [seconds=15]: poll until the text shows up
+  local t=0
+  while ! grep -qF -- "$2" "$1" 2>/dev/null && [ "$t" -lt "${3:-15}" ]; do sleep 0.5; t=$((t + 1)); done
+  grep -qF -- "$2" "$1" 2>/dev/null
+}
 as_user() {  # as_user <worker pid> <command...>: run like a hook of runner $U
   local w="$1"; shift
   sudo -u "$U" env HOME="/home/$U" RUNNER_NAME="$U" PALS_CI_RUN_DIR="$PALS_CI_RUN_DIR" PALS_CI_ETC="$PALS_CI_ETC" \
@@ -112,9 +117,8 @@ as_user "$b" "$VM/hooks/job-started.sh" >/dev/null 2>&1
 check "two jobs hold the two slots" [ "$(find "$PALS_CI_RUN_DIR/held" -type f | wc -l)" = 2 ]
 as_user "$c" "$VM/hooks/job-started.sh" > /tmp/pals-ci-unit-c.log 2>&1 &
 cpid=$!
-sleep 6
+check "the waiting job says it is waiting" wait_for_log /tmp/pals-ci-unit-c.log 'waiting for a job slot'
 check "a third job waits while both slots are taken" kill -0 "$cpid"
-check "the waiting job says it is waiting" grep -q 'waiting for a job slot' /tmp/pals-ci-unit-c.log
 as_user "$a" "$VM/hooks/job-completed.sh" >/dev/null 2>&1
 t=0; while kill -0 "$cpid" 2>/dev/null && [ $t -lt 20 ]; do sleep 1; t=$((t + 1)); done
 check "the waiting job starts after job-completed frees a slot (${t}s)" bash -c "! kill -0 $cpid 2>/dev/null"
@@ -141,15 +145,24 @@ for p in "$a" "$c" "$d" "$e"; do kill "$p" 2>/dev/null; done
 check "a release runner wants more memory than a pr runner" [ "$(pc_mem_need_mib x-rel-mini)" -gt "$(pc_mem_need_mib x-pr-mini)" ]
 printf 'MEM_WAIT_MAX_S=8\n' >> "$PALS_CI_ETC/ci.conf"
 m="$(fake_worker)"
-PALS_CI_FAKE_AVAIL_MIB=100 as_user "$m" "$VM/hooks/job-started.sh" > /tmp/pals-ci-unit-m.log 2>&1 &
+mem_job="mem-unit-$$"   # a name only this job logs, so the memory record below cannot be an earlier test's
+PALS_CI_FAKE_AVAIL_MIB=100 as_user "$m" env GITHUB_JOB="$mem_job" "$VM/hooks/job-started.sh" > /tmp/pals-ci-unit-m.log 2>&1 &
 mpid=$!
-sleep 3
+check "...and says so" wait_for_log /tmp/pals-ci-unit-m.log 'waiting for memory'
 check "a job waits while memory is short, even with free slots" bash -c "kill -0 $mpid && [ \$(find $PALS_CI_RUN_DIR/held -type f | wc -l) = 0 ]"
-check "...and says so" grep -q 'waiting for memory' /tmp/pals-ci-unit-m.log
 wait "$mpid"
 check "...and starts after MEM_WAIT_MAX_S" grep -q 'starting with low memory' /tmp/pals-ci-unit-m.log
-as_user "$m" "$VM/hooks/job-completed.sh" >/dev/null 2>&1; sleep 6; kill "$m" 2>/dev/null
-check "the job's memory peak is logged" bash -c 'journalctl -t pals-ci-job-mem --since "-1 min" --no-pager | grep -q machine_peak_mib='
+as_user "$m" "$VM/hooks/job-completed.sh" >/dev/null 2>&1
+mem_peak_logged() {  # the holder logs within 5 s of job-completed; poll for this job's own record
+  local t=0
+  while [ "$t" -lt 30 ]; do
+    journalctl -t pals-ci-job-mem --since "-5 min" --no-pager | grep -F "job=$mem_job " | grep -q 'machine_peak_mib=' && return 0
+    sleep 0.5; t=$((t + 1))
+  done
+  return 1
+}
+check "the job's memory peak is logged under its own name" mem_peak_logged
+kill "$m" 2>/dev/null
 
 # 5. disk thresholds ---------------------------------------------------------------------------------
 r="$(PALS_CI_FAKE_FREE_GB=20 pc_pressure_reason)";  check "free < MIN_FREE_GB is pressure ($r)" grep -q 'free=20GB<40GB' <<<"$r"
