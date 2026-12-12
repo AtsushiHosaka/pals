@@ -382,3 +382,4 @@
 | 2026-12-12 | 一時プロセスによる切替中止の対策 | CI通過、実hostは未確認 | [記録](entries/2026-12-12-inventory-transient-process.md) |
 | 2026-12-12 | 一時的な通信エラーの再試行 | CI通過、AWSは未確認 | [記録](entries/2026-12-12-release-transient-retry.md) |
 | 2026-12-12 | 予備候補SとMac向けの未使用経路を削除 | CI通過。予行と本番は未確認、時間の効果は未計測 | [記録](entries/2026-12-12-remove-standby-and-mac-paths.md) |
+| 2026-12-13 | seq45の切替2回の停止と原因 | 本番は無停止で未更新。事前検査を2つ追加、次の試行は未確認 | [記録](entries/2026-12-13-seq45-cutover-preflight.md) |
