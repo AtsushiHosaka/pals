@@ -378,3 +378,6 @@
 | 2026-12-11 | 計画テスト6ファイルの直列実行 | 164/164件。6ファイルのローカル実行270.067秒 | [測定](entries/2026-12-11-seq43alpha-plan-ci-sequential.md) |
 | 2026-12-11 | 同じ6ファイルを2つずつ並列実行 | 164/164件。6ファイルのローカル実行153.833秒 | [測定](entries/2026-12-11-seq43alpha-plan-ci-parallel.md) |
 | 2026-12-12 | Mac miniのCIランナーを3並列にし、空きメモリで開始を待たせる | 実機は未測定。待機のテストは上限付きの待ちに修正 | [記録](entries/2026-12-12-ci-runner-three-parallel.md) |
+| 2026-12-12 | post-requestをトークンプランの無いアカウントに対応 | テスト66件通過、実APIは未確認 | [記録](entries/2026-12-12-post-request-free-plan.md) |
+| 2026-12-12 | 一時プロセスによる切替中止の対策 | CI通過、実hostは未確認 | [記録](entries/2026-12-12-inventory-transient-process.md) |
+| 2026-12-12 | 一時的な通信エラーの再試行 | CI通過、AWSは未確認 | [記録](entries/2026-12-12-release-transient-retry.md) |
