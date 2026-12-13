@@ -25,6 +25,6 @@
 
 - 受入: 自動の`post-request`と`post-acceptance`は通った（本番で質問を送り、別のブラウザで答えと保存済みチャットを読み取りで確認）。利用中のChromeアカウントでの確認は、1Passwordに接続できず未実施。
 - 判断: 次のリリースの前に、入力の生成と実行を1コマンドにしてrepoに入れる。止まった段から再開できること、署名前に切替と同じ検査を通すことを条件にする。
-- 費用: 実モデルは累計約US$0.23（ローカル認定の予算台帳の`all_lane_cost_microusd` 230618。品質台帳の行は無い）。追加のクラウド費用は未集計。
+- 費用: 実モデルは累計約US$0.23（ローカル認定の予算台帳の`all_lane_cost_microusd` 230618）。追加のクラウド費用は未集計。
 - 限界・未確認: 1回の観測で比較対象は無い。入力の生成（pals-infra#526）は今回使っていない。`canary`段の回収の不具合は未修正。
-- 出典: run `a-a6ff31a-r5`の`state/cycle-1/journal.jsonl`と`run-journal.jsonl`、pals-infra#524・#525。
+- 出典: 切替を実行したMacBookの`~/pals-release-archive/seq45-run/a-a6ff31a-r5/run-s45/`にある`state/cycle-1/journal.jsonl`と`run-journal.jsonl`（repoには入れていない）。費用はローカル認定環境の`/run/budget/ledger.json`。台帳の行は`2026-12-13-seq45-production-cutover`。pals-infra#524・#525。
