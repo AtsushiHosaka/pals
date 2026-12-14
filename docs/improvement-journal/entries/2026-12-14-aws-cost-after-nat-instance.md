@@ -8,4 +8,4 @@
 - 内訳: NATインスタンス（t4g.micro）が1日約0.26ドル増え、戻し先に残したNAT Gateway（1日約1.49ドル）が課金され続けている。
 - 判断: まだ下がっていない。旧NAT Gatewayと固定IPの削除で下がる見込み。削除はオーナーの承認を待つ。
 - 限界・未確認: 削除後の金額は推定で、未測定。
-- 出典: Cost Explorer（2026-11-01〜12-14、サービス別と使用タイプ別）と`describe-nat-gateways`。台帳の行は`2026-12-14-aws-cost-after-nat-instance`。
+- 出典: 本番アカウント（profile `pals-prod-member`）のCost Explorer。`get-cost-and-usage`、`UnblendedCost`、期間2026-11-01〜12-14（終了日は含まない）の月次・`SERVICE`別と、2026-12-01〜12-14の日次・`USAGE_TYPE`別。平常日の値は日次の合計の平均。応答は`~/pals-release-archive/seq45-run/aws-cost/`に保存した（repoには入れていない）。NAT Gatewayの有無は`describe-nat-gateways`。台帳の行は`2026-12-14-aws-cost-after-nat-instance`。
