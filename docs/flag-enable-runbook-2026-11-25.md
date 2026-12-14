@@ -2,7 +2,7 @@
 
 pals#385（cheap-first ほか）、pals#318（図）、[pals#370](t2-cheap-first-enable-runbook-2026-11-14.md)（cheap-first の手順書）、[意味審査の作り直し](semantic-review-reformalize-rollout.md)を統合した。数値と危険は各原典のまま。この文書は有効にする判断を代行しない。リリース担当が「3. 前提」を確かめてから進める。
 
-> **2026-12-14 オーナー決定:** 次のリリースでは `PALS_T2_NO_DRAFT_ENABLED` だけを `true` と宣言する（cheap-first の残り6つは宣言しない）。内容と戻し方は[決定の Issue](https://github.com/AtsushiHosaka/pals/issues/646)。
+> **2026-12-14 オーナー決定:** 次のリリースでは `PALS_T2_NO_DRAFT_ENABLED` だけを `true` と宣言する（cheap-first の残り6つは宣言しない）。戻すときは `PALS_T2_NO_DRAFT_ENABLED` だけを `false` と宣言する（下表の cheap-first の戻し方は7つすべてを対象にするため、使わない）。内容は[決定の Issue](https://github.com/AtsushiHosaka/pals/issues/646)。
 
 ## 1. 仕組み（pals-infra の `runtime_flags`）
 
