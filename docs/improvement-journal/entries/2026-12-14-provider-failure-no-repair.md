@@ -2,7 +2,7 @@
 
 - 指標: 費用
 - 仮説: 生成APIの失敗(枠切れ、429、5xx、通信断、締切、未完了の応答)は証明の修復では直らない。そこで打ち切れば、無駄なリクエストがなくなる。
-- 変更(pals-agent のローカルブランチ `claude/provider-failure-cost`。未push・未配備。フラグなし):
+- 変更(pals-agent のローカルブランチ `claude/provider-failure-cost`。未配備。フラグなし):
   - `f760cf3`: 進捗の書き込みが一時的に失敗(通信失敗か5xx)したら、0.5秒後と1秒後に送り直す(AtsushiHosaka/pals-agent#140)。
   - `784d1de`: 生成APIの失敗でジョブを終え、修復と経路選択の再試行をしない。`incomplete` の応答は成功にせず、上限を上げた再実行もしない(pals-agent#142、#143)。
   - `2023b1d`: 検証器が Lean を起動できない失敗は、422 ではなく 503 で返す(pals-agent#189、AtsushiHosaka/pals#477)。
@@ -26,6 +26,6 @@
   - 終了理由は `non_repairable_failure`。pals-api の語彙に生成APIの失敗を表す値がない。
   - 実 Lean の監査テスト(`test_lean_forgery_real.py`、`test_lean_real.py`)は、この Mac では変更の前後とも33件失敗する。原因は未確認。
 - 次にやること:
-  - push、PR、レビュー、ワーカーと隔離検証器のイメージの配備。
+  - レビュー、ワーカーと隔離検証器のイメージの配備。
   - 修復経路の選択が失敗したときの状態通知を直す。pals-api のスキーマに合わず、今回の変更後も残る。
-- 出典: pals-agent の `tests/unit/test_provider_failure_cost.py`、`tests/unit/test_progress_write_retry.py`、`tests/unit/test_isolated_verifier_http_server.py`。台帳の行はない(評価を実行していない)。
+- 出典: pals-agent の `tests/unit/test_provider_failure_cost.py`、`tests/unit/test_progress_write_retry.py`、`tests/unit/test_isolated_verifier_http_server.py`。台帳の行は `2026-12-14-provider-failure-no-repair`。
