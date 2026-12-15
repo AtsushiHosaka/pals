@@ -36,4 +36,4 @@
 - 費用: 推論量の測定は記録分0.745ドル、打ち切った呼び出しの仮計上を含め0.835ドル。3呼び出しの測定は2回で0.024ドル。合計0.86ドル以下。
 - 失敗した試行: 3呼び出しの測定スクリプトの1回目は `__main__` の判定が無く、子プロセスがスクリプトを再実行して時間が延びた。この回の時間は使わず、直して測り直した。
 - 限界・未確認: 7題は予備の選別で、採否は決められない。lowの短縮には指示文の違いも含む。本番の検証器、API、検索を含まない。Lean検証が失敗した候補では、先行した呼び出しが捨てられ、その費用がかかる。
-- 出典: この端末の一時ディレクトリの `PREREGISTRATION.md`、`records.jsonl`、`answer_timing.json`（repoには入れていない）。台帳の行は `2026-12-15-first-effort-*` と `2026-12-15-answer-stage-timing`。
+- 出典: `~/pals-release-archive/latency-20261215/`（`PREREGISTRATION.md`、`out/records.jsonl`、`answer_timing.json`、`run_effort.py`。repoには入れていない）。台帳の行は `2026-12-15-first-effort-*` と `2026-12-15-answer-stage-timing`。
