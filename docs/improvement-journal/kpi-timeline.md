@@ -397,3 +397,5 @@
 | 2026-12-15 | HTTP要求1回の子プロセス起動（pals-agent#193） | Docker、arm64、1 CPU、モデルなし、各20回 | 全回成功 | 中央値 243ms→26ms（間隔0.5秒）、94ms（連続） | 0 | [latency-breakdown-http-child](entries/2026-12-15-latency-breakdown-http-child.md) |
 | 2026-12-15 | 直接生成の初回の推論量（予備の選別） | Terra、修復6回、180秒、7題の対 | medium 6/7、low 7/7、none 6/7 | 中央値 91.4秒、21.1秒、72.9秒 | 実行全体で0.835ドル以下 | [first-effort-and-answer-timing](entries/2026-12-15-first-effort-and-answer-timing.md) |
 | 2026-12-15 | 検証後の意味審査・解説・解説の審査 | Luna、検証済み6件を順に実行 | 6/6 | 中央値 2.9秒、7.2秒、2.0秒 | 2回の合計0.024ドル | 同上 |
+| 2026-12-15 | APIの速度issue(#110・#111・#112・#117)の現行版測定と修正(修正前後) | ローカルPostgreSQL 16、代役の検証器、各条件1回、pals-api#180は未配備 | — | 未集計 | 0ドル。SSEの配信遅延の中央値106ms→1.1ms、10候補の完了は30.55秒→30.48秒(差は小さい) | [記録](entries/2026-12-15-api-speed-issues.md) |
+| 2026-12-15 | 画面の取得・再描画・待ち表示の修正（pals-webfront#129、未配備） | チャットの回答表示 379→276ms、回答20件の画面で56文字入力のScriptDuration 約5秒→43〜52ms。本番ビルド、100ms遅延の模擬API、headless Chromium、表示時間は5回の中央値。モデルなし、費用0 | [記録](entries/2026-12-15-web-read-render-wait.md) |
