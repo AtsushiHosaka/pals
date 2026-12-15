@@ -4,6 +4,8 @@ pals#385（cheap-first ほか）、pals#318（図）、[pals#370](t2-cheap-first
 
 > **2026-12-14 オーナー決定:** 次のリリースでは `PALS_T2_NO_DRAFT_ENABLED` だけを `true` と宣言する（cheap-first の残り6つは宣言しない）。戻すときは `PALS_T2_NO_DRAFT_ENABLED` だけを `false` と宣言する（下表の cheap-first の戻し方は7つすべてを対象にするため、使わない）。内容は[決定の Issue](https://github.com/AtsushiHosaka/pals/issues/646)。
 
+> **2026-12-15 の確認:** `PALS_T2_CHEAP_FIRST_ENABLED` と `PALS_T2_FIRST_EFFORT` は、今の本番経路では初回の推論量を下げない。API がすべての依頼に推論量（既定 medium）を保存し、ワーカーはその値をフラグより優先する。下表の cheap-first の効果（30秒以内 9→12〜13/20、費用）は、本番では同じ結果になるとは限らない。`PALS_T2_FIRST_EFFORT` は `PALS_T2_CHEAP_FIRST_ENABLED` が無効だと何も変えない。[記録](improvement-journal/entries/2026-12-15-first-effort-and-answer-timing.md)。
+
 ## 1. 仕組み（pals-infra の `runtime_flags`）
 
 - plan input に `"runtime_flags": {"PALS_…": true}` を書く。許可されるのは下表の名前だけ（閉じた集合）。bool は JSON の真偽値で、文字列は拒否される。未知の名前、認証情報・URL・DB 名、空の object も拒否される。

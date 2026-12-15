@@ -394,3 +394,6 @@
 | 2026-12-14 | 意味審査の修正（agent#188）の実モデル確認 | 曖昧な質問1問、候補5件、`attempt()` 経路 | 2次元版の誤再利用 修正前9/10、修正後0/50。正しい有限和版の再利用は2/10 | 審査のみ中央値 約5〜7秒 | 合計0.619ドル（推計） | [recipe-judge-terra-check](entries/2026-12-14-recipe-judge-terra-check.md) |
 | 2026-12-14 | 再利用候補の語彙順位に回答も使う | 陽性の言い換え237問、カタログ13/23/32件、モデルなし | 正解が上位5件: 221→232、217→228、216→222（/237） | 変化なし | 0 | [local-rank-answer](entries/2026-12-14-local-rank-answer.md) |
 | 2026-12-14 | 閉じた agent#27 のカードを固定版Leanで検査し直して取り込み | 3,322件、ローカル、モデルなし | 警告なしで通過 3,246件（残り76件は linter の警告のみ） | 8並列×20件束で約27分 | 0 | [textbook-cards-reverify](entries/2026-12-14-textbook-cards-reverify.md) |
+| 2026-12-15 | HTTP要求1回の子プロセス起動（pals-agent#193） | Docker、arm64、1 CPU、モデルなし、各20回 | 全回成功 | 中央値 243ms→26ms（間隔0.5秒）、94ms（連続） | 0 | [latency-breakdown-http-child](entries/2026-12-15-latency-breakdown-http-child.md) |
+| 2026-12-15 | 直接生成の初回の推論量（予備の選別） | Terra、修復6回、180秒、7題の対 | medium 6/7、low 7/7、none 6/7 | 中央値 91.4秒、21.1秒、72.9秒 | 実行全体で0.835ドル以下 | [first-effort-and-answer-timing](entries/2026-12-15-first-effort-and-answer-timing.md) |
+| 2026-12-15 | 検証後の意味審査・解説・解説の審査 | Luna、検証済み6件を順に実行 | 6/6 | 中央値 2.9秒、7.2秒、2.0秒 | 2回の合計0.024ドル | 同上 |
