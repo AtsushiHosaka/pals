@@ -399,3 +399,5 @@
 | 2026-12-15 | 検証後の意味審査・解説・解説の審査 | Luna、検証済み6件を順に実行 | 6/6 | 中央値 2.9秒、7.2秒、2.0秒 | 2回の合計0.024ドル | 同上 |
 | 2026-12-15 | APIの速度issue(#110・#111・#112・#117)の現行版測定と修正(修正前後) | ローカルPostgreSQL 16、代役の検証器、各条件1回、pals-api#180は未配備 | — | 未集計 | 0ドル。SSEの配信遅延の中央値106ms→1.1ms、10候補の完了は30.55秒→30.48秒(差は小さい) | [記録](entries/2026-12-15-api-speed-issues.md) |
 | 2026-12-15 | 画面の取得・再描画・待ち表示の修正（pals-webfront#129、未配備） | チャットの回答表示 379→276ms、回答20件の画面で56文字入力のScriptDuration 約5秒→43〜52ms。本番ビルド、100ms遅延の模擬API、headless Chromium、表示時間は5回の中央値。モデルなし、費用0 | [記録](entries/2026-12-15-web-read-render-wait.md) |
+| 2026-12-15 | 受付の振り分けの推論量とモデル | 依頼31件と29件、sol medium / sol low / luna low、このMac、未配備 | 経路: sol 29/29、luna 85/87（2回目） | 中央値 sol medium 3.2秒、sol low 3.1秒、luna 1.4秒（1回目） | 合計0.241ドル（推計、事前判定6件を含む） | [intake-parallel-intent](entries/2026-12-15-intake-parallel-intent.md) |
+| 2026-12-15 | 照合審査と振り分けの並列化（pals-agent#194、未配備） | 依頼10件を直列と並列で各1回、luna low + terra low と sol medium、このMac | 経路10/10 | 振り分け完了まで 7.7→3.8秒（中央値） | 合計0.171ドル（推計） | [intake-parallel-intent](entries/2026-12-15-intake-parallel-intent.md) |
