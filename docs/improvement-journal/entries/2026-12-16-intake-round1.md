@@ -16,6 +16,8 @@
 | claimのSQL削減（添付のN+1、リース更新後の再取得、重複読み取り） | pals-api#181 | 同、先行リクエスト10件、12回 | SQL 44文、中央値4.8ms | SQL 25文、2.7〜3.1ms |
 | 件数取得の先行（振り分けのみ）と、記録のHTTP書き込みの後回し | pals-agent#195 | 模擬: API呼び出しと件数取得が各0.3秒、モデル0秒 | 照合審査経路 2.45秒、説明経路 4.87秒 | 2.13秒（−0.31）、3.94秒（−0.92） |
 
+実行回数は、pals-api#181 の2行が各12回の中央値、pals-agent#195 が条件ごとに1回。pals-agent の差は丸める前の値から出したので、表の秒どうしの差とは0.01秒ずれる。
+
 - キャッシュするのはカタログの存在確認だけで、承認行、変更ゲート、残高、クォータは毎回読む。失敗と例外は覚えない。`PALS_TOKEN_READINESS_CACHE_SECONDS=0` で従来動作に戻る。
 - pals-agent の2つのフラグ（`PALS_METER_DEFERRED_ACCOUNTING_ENABLED`、`PALS_METER_COUNT_PREFETCH_ENABLED`）は既定が無効。pals-infra への追加はしていない。
 - モデルは呼んでいない。費用は0。
