@@ -13,15 +13,13 @@ PALS の評価と測定の結果を1つの機械可読な台帳に集め、失�
 
 ## 現在の内容
 
-現在は2026-11-18までの731行です。出典はdocsが434行、pals-agentのPRが123行、palsのIssueが143行、palsのPRが30行、specが1行です。palsのPRとIssueの多くはdocsと重複していたため、台帳では1行にまとめて`source`に両方を書きました。
+行数、期間、出典と系統ごとの件数は、下の`audit_ledger.py --json`で確認します(2026-12-17の時点で917行、2026-08-28〜12-16)。以下の段落は追記した時点の記録です。palsのPRとIssueの多くはdocsと重複していたため、台帳では1行にまとめて`source`に両方を書いています。
 
 11月5日の説明回帰は、[Agent #50の記録](https://github.com/AtsushiHosaka/pals-agent/blob/36ea6a2b106d5782ca2012b8a75ee4fbfa4c2b52/testdata/explanation-grounding-v1/README.md)に対応する9行を追加しました。初回の同条件比較、書式不備で採点を除外したQA、不備を直した負例、最終修正後の確認を分けています。実モデル24呼出しの推計費用0.02573375 USDを重複なく記録しました。初回比較は両版2/2で、精度向上は確認していません。後の別条件の結果を加えて改善率を作りません。
 
 さらに[Agent #52の固定QA反復](https://github.com/AtsushiHosaka/pals-agent/blob/c6dfc001b24559f37027700fa5185bb6c3a4a4fc/testdata/explanation-qa-repeat-v1/README.md)を6行追加しました。同じ保存出力3種類を旧版・最終版へ各4回渡した24呼出しです。結論欠落の誤承認は旧4/4・最終0/4、正例は両4/4承認でした。一方、別の負例で最終版の2回に誤った拒否理由が加わり、厳格な成功から外しました。拒否数と正しい理由による検出数を分け、この課題は[#252](https://github.com/AtsushiHosaka/pals/issues/252)へ記録しました。予算用の見積もり0.02301850 USDを別群として残し、前の24呼出しへ足して改善率を作りません。
 
 これらの外部ベンチマークの費用は、使用量に事前登録した全入力0.25・出力0.50 USD/百万tokenを掛けた保守値です。通常入力の標準単価、アプリの版付き原価推計、請求額とは分けます。過去289行を変更せず、今回の6行だけを追記しました。
-
-系統ごとの行数は、`recipe_retrieval` 78、`lean_runtime` 49、`proof_generation` 138、`catalog_audit` 24、`guest_quality` 28、`answer_latency` 72、`exact_precheck` 18、`statement_index` 17、`feature_audit` 183、`availability` 74、`other` 50です。
 
 The [production guest-proof smoke](../production-guest-proof-smoke-2026-11-06.md) has two observations of one submission: an unfinished snapshot and a terminal UI failure follow-up. The latter links to the former through `overlap_with`; the prior 470 rows remain byte-for-byte unchanged. The first observed failure gives a 1522.140-second UI observation upper bound, not an exact backend execution time or a diagnosed mathematical failure. Existing chart rules exclude the overlapping follow-up from success and failure aggregates; they do not coalesce these observations into a latest-outcome point or count them as two independent trials.
 
@@ -129,6 +127,18 @@ python -m venv .venv && .venv/bin/pip install pandas matplotlib   # 初回のみ
 ```
 
 `make_charts.py` は標準ライブラリ、pandas、matplotlib だけを使います。ネットワーク、モデル呼び出し、AWS 呼び出しはしません。台帳に不整合があると、グラフを作らずに止まります。
+
+### 生成の評価から候補の行を作る
+
+pals-agentの`scripts/eval/`が出力した実行記録(`pals.generation-eval.run.v1`のJSONL)は、候補の行に変換できます。
+
+```bash
+python3 docs/quality-ledger/candidate_rows.py RUN_DIR/records.jsonl \
+  --experiment <名前> --dataset <題材と件数> --environment "local macOS" \
+  --source <docsのパス@コミット、またはPRのURL> --source-type doc
+```
+
+`run_id`と腕ごとに1行を標準出力へ出し、台帳は変更しません。失敗は`unclassified`として数え、終了理由を`failures_raw_json`に残します。内容を確認し、失敗を分類してから`ledger.csv`へ足してください。記録にない費用と時間は空欄のままです。
 
 ## 使うときの注意
 
