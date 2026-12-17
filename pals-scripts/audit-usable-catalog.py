@@ -76,11 +76,17 @@ def current_revisions(items: list[dict]) -> list[dict]:
         old = latest.get(item["id"])
         if old is None or item["revision"] > old["revision"]:
             latest[item["id"]] = item
-        elif item["revision"] == old["revision"] and (
-            (normalized(item["target"]), item["proof"])
-            != (normalized(old["target"]), old["proof"])
-        ):
-            raise ValueError(f"conflicting content for {item['id']} revision {item['revision']}")
+        elif item["revision"] == old["revision"]:
+            statements = {normalized(row["statement"]) for row in (item, old)
+                          if row["statement"] is not None}
+            if len(statements) > 1 or (
+                (normalized(item["target"]), item["proof"])
+                != (normalized(old["target"]), old["proof"])
+            ):
+                raise ValueError(
+                    f"conflicting content for {item['id']} revision {item['revision']}")
+            if old["statement"] is None:  # keep the row that carries the statement
+                latest[item["id"]] = item
     return list(latest.values())
 
 
@@ -106,11 +112,11 @@ def group(items: list[dict]) -> list[list[dict]]:
     return sorted(groups.values(), key=lambda rows: min(row["id"] for row in rows))
 
 
-def flagged_ids(path: Path) -> set[str]:
+def flagged_ids(data: bytes) -> set[str]:
     """Card ids that a review flagged DUPLICATE (the ALL_FINDINGS.json form of the 2026-11 audit)."""
     return {
         f"textbook.{finding['domain']}.{finding['id']}"
-        for finding in json.loads(path.read_text())
+        for finding in json.loads(data)
         if "DUPLICATE" in finding.get("codes", [])
     }
 
@@ -120,9 +126,11 @@ def audit(root: Path, duplicate_findings: Path | None = None) -> dict:
     current = current_revisions(items)
     groups = group(current)
     compiled = [rows for rows in groups if any(row["compiled"] for row in rows)]
-    flagged = None
+    flagged = findings_sha256 = None
     if duplicate_findings is not None:
-        ids = flagged_ids(duplicate_findings)
+        findings = duplicate_findings.read_bytes()
+        findings_sha256 = hashlib.sha256(findings).hexdigest()
+        ids = flagged_ids(findings)
         flagged = [rows for rows in compiled if any(row["id"] in ids for row in rows)]
     commit = subprocess.run(
         ["git", "-C", str(root), "rev-parse", "HEAD"],
@@ -133,6 +141,7 @@ def audit(root: Path, duplicate_findings: Path | None = None) -> dict:
         "snapshot": {
             "commit": commit.stdout.strip() if commit.returncode == 0 else None,
             "content_sha256": digest,
+            "duplicate_findings_sha256": findings_sha256,
         },
         "target": TARGET,
         "counts": {

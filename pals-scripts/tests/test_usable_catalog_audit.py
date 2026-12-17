@@ -55,6 +55,16 @@ class CountingRules(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "conflicting content"):
             tool.audit(root)
 
+    def test_conflicting_statements_of_one_revision_fail(self):
+        root = self.catalog([card("a", "1 = 1", statement="X"), card("a", "1 = 1", statement="Y")])
+        with self.assertRaisesRegex(ValueError, "conflicting content"):
+            tool.audit(root)
+
+    def test_a_manifest_without_a_statement_does_not_drop_the_card_statement(self):
+        root = self.catalog([card("a", "1 = 1", statement="X"), card("b", "2 = 2", statement="X")],
+                            [manifest("textbook.d.a", "1 = 1")])
+        self.assertEqual(tool.audit(root)["counts"]["distinct_candidates"], 1)
+
     def test_a_stale_or_missing_compile_record_does_not_count(self):
         cards = [card("a", "1 = 1"), card("b", "2 = 2")]
         root = self.catalog(cards, [manifest("m", "3 = 3")],
@@ -77,7 +87,10 @@ class CountingRules(unittest.TestCase):
             {"domain": "d", "id": "b", "codes": ["OM_FORMAT"]},
             {"domain": "d", "id": "gone", "codes": ["DUPLICATE"]},
         ]))
-        self.assertEqual(tool.audit(root, findings)["counts"]["suspected_duplicates"], 1)
+        result = tool.audit(root, findings)
+        self.assertEqual(result["counts"]["suspected_duplicates"], 1)
+        self.assertEqual(result["snapshot"]["duplicate_findings_sha256"],
+                         tool.hashlib.sha256(findings.read_bytes()).hexdigest())
 
 
 if __name__ == "__main__":
