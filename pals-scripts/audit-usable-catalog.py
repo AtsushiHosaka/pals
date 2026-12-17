@@ -71,22 +71,26 @@ def load_items(root: Path) -> tuple[list[dict], str]:
 
 def current_revisions(items: list[dict]) -> list[dict]:
     """Keep the highest revision of each id; one id and revision must have one content."""
-    latest: dict[str, dict] = {}
+    versions: dict[tuple[str, int], dict] = {}
     for item in items:
-        old = latest.get(item["id"])
-        if old is None or item["revision"] > old["revision"]:
-            latest[item["id"]] = item
-        elif item["revision"] == old["revision"]:
-            statements = {normalized(row["statement"]) for row in (item, old)
-                          if row["statement"] is not None}
-            if len(statements) > 1 or (
-                (normalized(item["target"]), item["proof"])
-                != (normalized(old["target"]), old["proof"])
-            ):
-                raise ValueError(
-                    f"conflicting content for {item['id']} revision {item['revision']}")
-            if old["statement"] is None:  # keep the row that carries the statement
-                latest[item["id"]] = item
+        key = (item["id"], item["revision"])
+        old = versions.get(key)
+        if old is None:
+            versions[key] = item
+            continue
+        statements = {normalized(row["statement"]) for row in (item, old)
+                      if row["statement"] is not None}
+        if len(statements) > 1 or any(
+            normalized(item[field]) != normalized(old[field]) for field in ("target", "proof")
+        ):
+            raise ValueError(f"conflicting content for {key[0]} revision {key[1]}")
+        # Keep the row that carries the statement and the compile record of either row.
+        kept = item if old["statement"] is None else old
+        versions[key] = {**kept, "compiled": old["compiled"] or item["compiled"]}
+    latest: dict[str, dict] = {}
+    for (card_id, revision), item in versions.items():
+        if card_id not in latest or revision > latest[card_id]["revision"]:
+            latest[card_id] = item
     return list(latest.values())
 
 
@@ -131,7 +135,7 @@ def audit(root: Path, duplicate_findings: Path | None = None) -> dict:
         findings = duplicate_findings.read_bytes()
         findings_sha256 = hashlib.sha256(findings).hexdigest()
         ids = flagged_ids(findings)
-        flagged = [rows for rows in compiled if any(row["id"] in ids for row in rows)]
+        flagged = [rows for rows in groups if any(row["id"] in ids for row in rows)]
     commit = subprocess.run(
         ["git", "-C", str(root), "rev-parse", "HEAD"],
         check=False, capture_output=True, text=True,

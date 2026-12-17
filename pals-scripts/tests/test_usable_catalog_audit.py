@@ -55,6 +55,36 @@ class CountingRules(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "conflicting content"):
             tool.audit(root)
 
+    def test_a_conflict_in_a_superseded_revision_fails_in_any_file_order(self):
+        first, newer, other = (manifest("m", "1 = 1"), manifest("m", "2 = 2", revision=2),
+                               manifest("m", "3 = 3"))
+        for order in ([first, newer, other], [first, other, newer]):
+            with self.assertRaisesRegex(ValueError, "conflicting content"):
+                tool.audit(self.catalog(manifests=order))
+
+    def test_whitespace_in_a_proof_is_not_a_conflict(self):
+        root = self.catalog(manifests=[manifest("m", "1 = 1"),
+                                       manifest("m", "1 = 1", proof="by  trivial")])
+        self.assertEqual(tool.audit(root)["counts"]["current_rows"], 1)
+
+    def test_equivalent_rows_keep_the_compile_record_of_either_row(self):
+        cards = [card("a", "1 = 1", statement="X"), card("a", "1   = 1", statement="X")]
+        verified = {"textbook.d.a": tool.source_sha256("1   = 1", "by trivial")}
+        for order in (cards, cards[::-1]):
+            counts = tool.audit(self.catalog(order, verified=verified))["counts"]
+            self.assertEqual(counts["distinct_with_compile_record"], 1)
+
+    def test_an_old_compile_record_is_not_carried_to_a_newer_revision(self):
+        root = self.catalog([card("a", "1 = 1", statement="X")],
+                            [manifest("textbook.d.a", "2 = 2", revision=2)])
+        self.assertEqual(tool.audit(root)["counts"]["distinct_with_compile_record"], 0)
+
+    def test_a_flagged_candidate_without_a_compile_record_is_counted(self):
+        root = self.catalog([card("a", "1 = 1")], verified={})
+        findings = root / "findings.json"
+        findings.write_text(json.dumps([{"domain": "d", "id": "a", "codes": ["DUPLICATE"]}]))
+        self.assertEqual(tool.audit(root, findings)["counts"]["suspected_duplicates"], 1)
+
     def test_conflicting_statements_of_one_revision_fail(self):
         root = self.catalog([card("a", "1 = 1", statement="X"), card("a", "1 = 1", statement="Y")])
         with self.assertRaisesRegex(ValueError, "conflicting content"):

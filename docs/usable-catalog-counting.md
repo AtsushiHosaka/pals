@@ -45,7 +45,7 @@ pals-agent `e7efe92`を対象にした結果です。
 | 行 | 3,368 |
 | 異なる候補(上限) | 3,367 |
 | うちコンパイル記録あり | 3,246 |
-| うち重複の指摘あり | 71 |
+| うち重複の指摘あり | 72 |
 | 利用可能 | 不明 |
 
 重複の指摘には、未マージのbranch `claude/draft-recipe-db-validation-8266ed`にある`docs/catalog-audit-2026-11-03/ALL_FINDINGS.json`を使いました。
