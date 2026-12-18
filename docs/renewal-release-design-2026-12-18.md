@@ -91,7 +91,7 @@ host の stop/start は ALB の target を外さない。全停止の host で�
 
 - **変えるのは renewal だけ。** `runtime_predecessor_sha256 == predecessor_sha256` の controller だけが `allow_unhealthy_target=True` を渡し、`unhealthy` の登録を受け入れる。`healthy` と `initial`（健康になりうる）は拒否のまま。ふつうの forward-only と通常の baseline は、呼び出しも document も変わらない（テストで固定）。
 - **baseline の document に、呼び出しの mode を `renewal_unhealthy_registered_target_allowed` として残す。** 観測した状態は使わない（再実行で document が変わらないため）。`deregister` は、この印がある baseline のときだけ `unhealthy` の target を外せる。印が無ければ従来どおり `healthy_target_required_to_deregister`。
-- **外す理由。** unhealthy の target は traffic を受けない。だが candidate が起動して health check が通ると、`register`（light readiness の記録の後）を待たずに traffic を受ける。deregister で外し、`register` で戻すことで、「準備が整った runtime にだけ traffic を渡す」順序を renewal でも保つ。
+- **外す理由。** 登録されたままの target は、unhealthy でも traffic から隔離されているとは限らない。登録された target が全て unhealthy のとき、ALB は fail-open（健康でなくても全 target に振り分ける）で動く。したがって candidate は、health check を通る前から、さらに通った後は `register`（light readiness の記録の後）を待たずに、request を受けうる。そこで candidate を起動する前に deregister で外し、`register` で戻す。この順序（deregister → candidate の起動 → readiness の記録 → `register`）が、「準備が整った runtime にだけ traffic を渡す」保証を renewal でも保つ。
 - **PR:** pals-infra#548。rehearsal の world では、renewal の control を `unhealthy` 登録にして通す。
 - **同じ教訓。** 全停止の host から始まる手順では、provider 側（ALB、alarm、IAM policy）の状態も「ふだんと違う」。設計の時点で、provider の状態を列挙して rehearsal の world に入れること（W1、W2、W3 はいずれも「前提の状態」の見落としだった）。
 
@@ -108,7 +108,7 @@ host の stop/start は ALB の target を外さない。全停止の host で�
 L1 の小さな改善（`recover_runtime.py` を変えない順）:
 
 1. 失敗の可視化: recovery unit の状態（failed/inactive/active）とコンテナの稼働数を CloudWatch へ publish する timer と alarm（`runtime_liveness.py` と同型。`/pals/prod/host` は空）。
-2. `Restart=on-failure`（一時的な遅れ、control が 240 秒以上遅い・NAT や broker 未起動・Aurora 未起動のため）。拒否（窓切れ、`recovery_partial_start_requires_owned_review`、probe 残骸）では再試行しないよう、exit code を 2（拒否）と 3（一時的）に分ける。`recover_runtime.py` の変更になるので release が要る。
+2. `Restart=on-failure`（一時的な遅れ、control が 240 秒以上遅い・NAT や broker 未起動・Aurora 未起動のため）。拒否（窓切れ、`recovery_partial_start_requires_owned_review`、probe 残骸）では再試行しないよう、exit code を 2（拒否）と 3（一時的）に分け、unit に `RestartPreventExitStatus=2` を書く（systemd の `on-failure` は exit 2 も異常終了として再起動し、除外できるのはこの設定に列挙した code だけ。無いと窓切れの拒否が `StartLimitBurst` まで再起動される）。unit ファイルにこの行があることを確かめるテストを足す。`recover_runtime.py` の変更になるので release が要る。
 3. テスト追加: 窓切れを `main()` 経由で再現し、exit 2 かつ docker・iptables の呼び出しが 0 であること。compute の unit 描画、`wait_*` の timeout、起動途中の窓切れ。
 
 ## 5. PR の分け方
