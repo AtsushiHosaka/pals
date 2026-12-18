@@ -95,6 +95,16 @@ host の stop/start は ALB の target を外さない。全停止の host で�
 - **PR:** pals-infra#548。rehearsal の world では、renewal の control を `unhealthy` 登録にして通す。
 - **同じ教訓。** 全停止の host から始まる手順では、provider 側（ALB、alarm、IAM policy）の状態も「ふだんと違う」。設計の時点で、provider の状態を列挙して rehearsal の world に入れること（W1、W2、W3 はいずれも「前提の状態」の見落としだった）。
 
+### 3.5 失敗した attempt の owner が、一時 policy の期限後に閉じられない（W4、2026-12-18 の実施で判明）
+
+3 回目の cycle は `ingress-baseline` で失敗し、owner が残った。残った owner があると、後続の候補は `host-precheck` が `release_owner_present` で拒否する（署名にも進めない）。閉じる経路は次のとおり。
+
+- `--reconcile` は終了済みの attempt に使えない（`attempt_already_concluded`）。`--refreeze` も cycle の journal ができた後は使えない。
+- `release-cycle.py --supersede-owner` は、plan が凍結した tool を使い、独立確認で DB の観測（KMS と RDS を、一時 read policy 越しに読む）を行う。policy は凍結した文書の時刻で期限が来る。今回は 13:13:36Z に切れ、13:48Z の実行は host の `observer_command_failed` で止まった（host の変更はなし）。**期限内に実行する運用か、期限後の経路が要る。**
+- 期限後の経路: `release-supersede-owner.py --policy-expired`（pals-infra#549、手で実行する経路のみ）。policy が無いか全 statement が期限切れで、attempt の journal に `admit` の行が無いときだけ、DB の観測を、両 host の `native-inventory`（前任の manifest）と実行中コマンドなしの確認に置き換える。admit されていない候補の attempt なので、最新の admission は前任でしかなく、DB を読まなくてよい。以降（marker、host の flock 下の rename、attempt の journal の行）は同じ。フラグが無ければ何も変わらない。
+- **台帳の扱い:** この経路は controller の journal に載らない（plan が凍結した tool は旧版のため）。tool が attempt の journal に `owner_released`、`owner_superseded` の行を足し、step の ledger に `supersede:send` を残す。オーナーの記録では台帳外の出口の扱いなので、実行の都度、オーナーの許可を得る。
+- **設計の教訓。** 失敗後の owner の解放は、失敗した attempt の policy 期限より後でもできる必要がある。次の契約変更の候補: 期限後の解放を controller の正規の遷移にする（plan に期限後用の command を凍結する）。
+
 ## 4. 自動復旧の層
 
 | 層 | 内容 | 状態 |
