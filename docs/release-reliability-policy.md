@@ -4,13 +4,16 @@ Claude、Codex、人の共通の規則。2026-12-19 にオーナーがリリー�
 
 ## 新経路の状態（2026-12-19）
 
-新経路は `pals-infra` の `scripts/deploy.py` と `host/private-runtime/apply.py`。手順の詳細と `deploy.json` の形は `pals-infra/host/private-runtime/README.md`。**本番では未実行**。次がそろうまで、本番のリリースと復旧には旧経路を使う。
+新経路は `pals-infra` の `scripts/deploy.py` と `host/private-runtime/apply.py`。手順の詳細と `deploy.json` の形は `pals-infra/host/private-runtime/README.md`。**本番のリリースと復旧は新経路を使う。**
 
-- pals-infra の実装（[#557](https://github.com/AtsushiHosaka/pals-infra/pull/557)、[#558](https://github.com/AtsushiHosaka/pals-infra/pull/558)、[#559](https://github.com/AtsushiHosaka/pals-infra/pull/559)）は `main` にマージ済み。残るのは親の submodule 参照の更新と、次の2つ。
-- 両 host に道具を入れて `apply.py adopt` を済ませ、起動 unit を旧 `recover_runtime.py` の unit から入れ替えている。復旧 alarm の参照先も見直す。
-- control role の読み取り権限（[#556](https://github.com/AtsushiHosaka/pals-infra/pull/556)）を Terraform apply している。
+2026-12-19 に、内容を変えないリリース（`pals@b4ef2b5`）と両 host の再起動で確かめた（[記録](improvement-journal/entries/2026-12-19-release-route-first-run.md)、[#450](https://github.com/AtsushiHosaka/pals/issues/450)）。両 host の起動 unit は `apply` の unit に入れ替え、control role の読み取り権限も適用した。
 
-host の道具の差し替え、Terraform apply、切り替えは、それぞれオーナーの承認を取ってから行う。
+残っていること（[#450](https://github.com/AtsushiHosaka/pals/issues/450)）:
+
+- 復旧の alarm（`terraform/runtime-liveness` と `runtime_liveness.py`）は旧 unit を見ている。どちらも未適用。適用する前に `apply` の unit へ直す。
+- 新経路は DB schema と verifier image の変更を扱わない。旧経路のコードは、この扱いを決めるまで残す。
+
+本番への適用は、オーナーの承認を取ってから行う。
 
 ## 守ること
 
