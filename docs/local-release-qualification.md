@@ -1,5 +1,7 @@
 # Local release qualification
 
+> 2026-12-19 以降（[#450](https://github.com/AtsushiHosaka/pals/issues/450)）、この確認は任意です。新しいリリース経路の条件ではありません。旧経路で使う場合は以下に従います。[今の条件](release-reliability-policy.md)
+
 This path is an explicitly local qualification basis. It uses the real PostgreSQL database,
 real model provider, real Lean compiler and product guest UI. LocalStack queue/blob/secrets,
 guest sessions, a temporary budget TLS proxy and the local database bootstrap role do not

@@ -62,4 +62,4 @@ PostgreSQLだけを起動する場合は、初回に `.env.example` を `.env.lo
 
 [仕様](specs/)と[運用資料](docs/)から個別の設計をたどれます。計測結果は[公開画面での証明再利用](docs/aws-recipe-semantic-benchmark-2026-11-02.md)、[Lean単体の計測](docs/aws-native-lean-benchmark-2026-10-30.md)、[品質台帳](docs/quality-ledger/)にあります。[旧README](https://github.com/AtsushiHosaka/pals/blob/4dd00112a72cd024d654cead9bafb4bd97421f3f/README.md#aws構成図配備状況)は、2026年11月上旬の配備・計測記録です。
 
-本番配備では[リリースの条件と復旧手順](docs/release-reliability-policy.md)および[ローカルでの受入確認](docs/local-release-qualification.md)を参照してください。
+本番配備では[リリースの条件と復旧手順](docs/release-reliability-policy.md)を参照してください。[ローカルでの受入確認](docs/local-release-qualification.md)は任意の確認手段です。

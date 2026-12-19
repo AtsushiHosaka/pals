@@ -1,5 +1,7 @@
 # Live release acceptance runner
 
+> 2026-12-19 以降（[#450](https://github.com/AtsushiHosaka/pals/issues/450)）、この runner は旧経路のものです。新しいリリース経路の条件ではありません。[今の条件](release-reliability-policy.md)
+
 `pals-scripts/release-acceptance.py run` is an executable qualification step for the Lean-to-answer journey. It does not accept a caller-written `passed: true`, health result, screenshot, or old receipt as acceptance. The versioned release controller must execute it directly and require exit zero. The deterministic CI job tests the gate's contracts; that CI success is **not** live E2E success. Existing deployments and GitHub branch rules are unchanged by this implementation.
 
 The trusted boundary is the controlled release runner, its reviewed code/dependencies, independently pinned signing public key, reviewed private contract, and approved Docker endpoints. Its state directory must be writable only by that runner. This does not defend against an administrator replacing the interpreter, dependencies, browser, Docker daemon, contract, or evidence directory. Do not import uploaded acceptance JSON into this boundary.

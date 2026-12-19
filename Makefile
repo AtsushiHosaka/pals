@@ -10,6 +10,10 @@ LOAD_ENV = set -a; . ./$(COMPOSE_ENV_FILE); set +a;
 
 .PHONY: pals-up pals-qa local-cognito-bootstrap dev-up dev-down dev-logs dev-ps api-deps api-test web-deps web-test web-build web-lint draft-admin-deps draft-admin-test agent-deps agent-test agent-lean-deps agent-evaluation-history agent-evaluation-smoke agent-evaluation-full agent-evaluation-compare observability-deps observability-test pals-scripts-test repository-gates infra-test test openapi
 
+# Release (pals#450): pals-infra/scripts/deploy.py, see docs/release-reliability-policy.md.
+# release-source-checks / release-qualify / release-cycle belong to the old path. They are not required by
+# the new one and stay only until its first successful release and a host reboot test.
+# release-local-qualify is an optional check.
 .PHONY: release-source-checks release-qualify release-local-qualify release-cycle
 
 release-local-qualify:
