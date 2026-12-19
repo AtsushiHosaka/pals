@@ -105,6 +105,23 @@ host の stop/start は ALB の target を外さない。全停止の host で�
 - **台帳の扱い:** この経路は controller の journal に載らない（plan が凍結した tool は旧版のため）。tool が attempt の journal に `owner_released`、`owner_superseded` の行を足し、step の ledger に `supersede:send` を残す。オーナーの記録では台帳外の出口の扱いなので、実行の都度、オーナーの許可を得る。
 - **設計の教訓。** 失敗後の owner の解放は、失敗した attempt の policy 期限より後でもできる必要がある。次の契約変更の候補: 期限後の解放を controller の正規の遷移にする（plan に期限後用の command を凍結する）。
 
+### 3.6 W4 より後の壁と、2026-12-19 の復旧
+
+| # | 起きたこと | 対応 |
+|---|---|---|
+| W5 | 通知ミュートの有効化中(約 50 秒)に alarm が ALARM になり拒否 | pals-infra#550 |
+| W6 | 台帳外の SSM command(apply の二重実行)で `restore-check` が拒否 | 次の attempt でやり直し |
+| W7 | 開始時点で ALARM の alarm を preflight が拒否 | pals-infra#551 |
+| W8 | admit 後の `activate-compute` が旧 verifier の終了コード 255 を拒否 | pals-infra#552 |
+| W9 | admit 済みの attempt は、一時 policy の失効後に owner を閉じる経路がない | 手作業の経路で回避。**恒久対応は未実施** |
+| W10 | 調査用の台帳外 `docker inspect` 1 件で `grant` が拒否 | pals-infra#553(その 1 件を固定した例外) |
+
+12/19 16:25 JST に公開へ戻った。8 回目の attempt が残した状態から、正規の release controller を通さず、オーナーの承認を受けて進めた: compute の旧 verifier と network を削除 → staged の worker で起動 → `release-step.py` の reconciler / health-light / register → `release-repair.py` の grant / 復旧ユニット / verify / owner 解放 / cleanup。受入の 1 件は意味レビューで失敗し、リリースは `deployed_unverified`。画面からの別の質問 1 件は回答と再読込後の表示を確認した。
+
+次の契約変更で扱うこと: W9 の正規の遷移、全停止・期限切れからの復旧を rehearsal に含めること、調査に使う読み取り手段を台帳の中に用意すること。
+
+4 節の L1 の 2(`Restart=on-failure` と exit code の分離)は pals-infra#554 で実装した(host への反映は次の release から)。1(状態の publish と alarm)は未実装。
+
 ## 4. 自動復旧の層
 
 | 層 | 内容 | 状態 |
