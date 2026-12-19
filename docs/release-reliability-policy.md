@@ -86,6 +86,6 @@ python3 scripts/deploy.py --config deploy.json <pals の commit>
 - 通信の一時失敗、token の期限切れ、provider・queue の失敗、worker の終了、host の再起動の後の復旧を仕様に含める。同じ依頼の観測を回復し、account の分離、下書き、冪等性、課金、終端状態を守る。
 - 依頼の受付から終端までを、秘密と利用者の内容を含まない記録で追う。health と回答品質は別の指標とする。
 - 自前ランナーの release 用（`pals-release`）と PR 用（`pals-pr`）を分ける。release の検査を `pals-pr` に置かない。release の CI や切り替えの実行中はランナーと OrbStack を止めない。取り消してよい run は自分が起動したものだけ。追加は [`pals-scripts/ci-runner-add.sh`](../pals-scripts/ci-runner-add.sh)。
-- `release/seqNN` を切る場合は本番の統合先（`AGENTS.md`、記録がなければ `main`）から切る。本番受入後24時間以内に merge commit で `main` へ入れる。force push はしない。
+- リリースごとに、本番の統合先（`AGENTS.md`、記録がなければ `main`）から `release/seqNN` を必ず切る。候補の commit を固定して push し、その commit で重い CI を通す。開発は `main` で続ける。別の staging・統合 branch は作らない。本番受入と後処理の後24時間以内に merge commit で `main` へ入れ（force push はしない）、`main` に入ってからリリースを閉じる。
 - 新しい PR の base は原則 `main`。積みは深さ2まで。PR は作成から7日以内にマージか close する（超える理由は Issue に日付つきで書く）。
 - [`pals-scripts/pr-weekly-review.sh`](../pals-scripts/pr-weekly-review.sh) で毎週月曜に open PR を確認し、未解決の PR は担当がその日にオーナーへ報告する。
