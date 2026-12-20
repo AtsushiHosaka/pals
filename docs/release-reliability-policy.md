@@ -46,7 +46,7 @@ python3 scripts/deploy.py --config deploy.json <pals の commit> --dry-run
 python3 scripts/deploy.py --config deploy.json <pals の commit>
 ```
 
-順序は次のとおり。実行中の SSM command がないことを確認（残っていれば始めない）→ 稼働中の版の `apply.py check`（admission の gate を通ること）→ 変わった api / web / worker の image を publish → KMS で署名 → 両 host へ配置して pull → 新しい版の `apply.py check` → ALB から外して drain → 起動 unit と書き込み元を停止 → `pals_*` の DB session がないことを確認 → DB admission → `apply`（control、compute、reconciler。worker が drain 中なら最大6回やり直す）→ health → ALB 登録 → 公開 URL。停止した起動 unit は有効のままで、次の起動時に動く。終了時の状態は `deployed_unverified`。続けて画面で回答・保存・再読み込みを確かめる。
+順序は次のとおり。実行中の SSM command がないことを確認（残っていれば始めない）→ 稼働中の版の `apply.py check`（admission の gate を通ること）→ 変わった api / web / worker の image を publish → KMS で署名 → 両 host へ配置して pull → 新しい版の `apply.py check` → 実行元から公開 URL に届くことを確認（接続できない場合と 403 は停止、pals-infra#565）→ ALB から外して drain → 起動 unit と書き込み元を停止 → `pals_*` の DB session がないことを確認 → DB admission → `apply`（control、compute、reconciler。worker が drain 中なら最大6回やり直す）→ health → ALB 登録 → 公開 URL。停止した起動 unit は有効のままで、次の起動時に動く。終了時の状態は `deployed_unverified`。続けて画面で回答・保存・再読み込みを確かめる。
 
 この経路が扱うのは api / web / worker の image の更新と、host の道具が許可する flag だけ。DB schema の変更と verifier image の変更は扱わない。新しい pals-agent commit は、先に `compute_runtime.py` の pin を host に配る。
 
