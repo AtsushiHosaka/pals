@@ -17,7 +17,10 @@
 - 有料の評価は 1 回 US$1 以下なら確認不要。
 - 次リリースは検証器と DB 変更も含めて一度に出す。設定は `~/.pals-deploy/config/deploy-seq48.json` と `flags-seq48.json`。
 
-## 2026-12-21 時点の残り
+## 2026-12-21 01:20 JST 時点の残り
+- lean-translator#12 はマージ済み(main 9ee260b)。固定100題で根拠のない手順は 1/644。固定値の更新は lt-integration に依頼済み。
+- Recipe 再登録の手順と予行は完了(102件)。pals-infra#566 は main を取り込んで CI 再実行中。緑ならマージする。run は本番へ SSM を送るので、オーナー承認後。
+- aws-cost は AWS SSO の期限切れで実測が止まっている(`aws sso login --profile pals-prod-member` はオーナーの操作)。
 - オーナー待ち: 1Password と Chrome 拡張のサインイン(本番確認が止まっている)、pals-api#114、design.palschat.site の Cloudflare 設定、agent#147 と webfront#73 の固定参照・token の判断。
 - 本番確認(統括の担当): pals#500・#318・#298・#233、配備後に #229・#232・#672・#418・#574、ほかに #39・#560。
 - 親の submodule 参照は未更新(webfront#161・#162、infra#565、agent#217)。候補を固定するときにまとめて上げる。agent を上げると検証器の固定値に影響するので、`pals-agent@359be1f` との関係を先に確かめる。
