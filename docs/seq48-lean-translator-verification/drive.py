@@ -153,7 +153,8 @@ def run(case):
                   opaque_kinds=[s["kind"] for s in steps if s["detail_status"] == "opaque"],
                   exposition=trace["exposition_status"], bytes=len(json.dumps(trace, ensure_ascii=False).encode()))
     (OUT / "docs" / f"{case['name']}.json").write_text(json.dumps({"ja": trace, "en": english}, ensure_ascii=False))
-    return {**result, "outcome": "ok", "total_s": round(time.time() - start, 1)}
+    strict = en_status == 200 and trace["language"] == "ja" and again == trace
+    return {**result, "outcome": "ok", "strict_ok": strict, "total_s": round(time.time() - start, 1)}
 
 
 from app.domain.lean_target import extract_single_target_declaration as TARGET  # noqa: E402

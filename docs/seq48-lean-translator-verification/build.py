@@ -3,6 +3,8 @@ import json, random, re, sys
 from pathlib import Path
 
 REPO, LT, OUT = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+# 4th argument: directory of the 44-case undergraduate corpus (*.lean). It is not in this repository.
+UNDERGRAD = Path(sys.argv[4]) if len(sys.argv) > 4 else None
 TOP = re.compile(r"^(theorem|lemma|example|def|noncomputable|structure|instance|abbrev|namespace|section|end|open|variable|universe|set_option|import|#|/-|--|@\[|private|attribute|local|scoped|class|inductive)\b|^(--|/-|#|@\[)")
 HEADER = re.compile(r"^(import|open|universe|set_option|namespace|section|end|variable|noncomputable section)\b")
 
@@ -38,7 +40,9 @@ for folder in ("holdout", "regression-fixtures", "fixtures"):
         src = p.read_text()
         cases.append({"name": f"fx_{folder[:4]}_{p.stem.replace('-', '_')}", "set": "translator_fixtures",
                       "file": f"benchmarks/{folder}/{p.name}", "src": src})
-for p in sorted((OUT.parent.parent / "undergrad").glob("*.lean")):
+if UNDERGRAD is None or not any(UNDERGRAD.glob("*.lean")):
+    sys.exit("undergrad corpus missing: pass its directory as the 4th argument (the 44-case set cannot be rebuilt without it)")
+for p in sorted(UNDERGRAD.glob("*.lean")):
     for n, s in blocks(p):
         cases.append({"name": f"ug_{p.stem}_{n.rsplit('_', 1)[1]}", "set": "undergrad", "file": p.name,
                       "src": s.replace(n, f"ug_{p.stem}_{n.rsplit('_', 1)[1]}")})
