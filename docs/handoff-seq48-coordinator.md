@@ -6,7 +6,7 @@
 ## 担当表
 | 担当 | session | 内容 |
 |---|---|---|
-| 統括 | local_21ccd992-d689-4f5f-85d1-45f0b887ec35 | 巡回、PR のマージ、オーナーの承認の取りまとめ |
+| 統括 | local_4cdc607e-c305-4fc1-8ce0-0a45e750fcd4 | 巡回、PR のマージ、オーナーの承認の取りまとめ |
 | recipe-readmission | local_2e157199-dbe8-4e0c-b8c2-a3f7ec79c5da | Recipe 再登録の手順と予行 (`handoff-seq48-recipe-readmission.md`) |
 | lean-translator-48 | local_b9938c99-8e03-40e0-ba83-ce97aea91b4e | 根拠のない 48 手順の説明 (lean-translator#12) |
 | lt-integration | local_2ee0f777-9496-489a-aed9-2fb5e9a7a628 | translator の導入と大量の問題での検証 (pals#574) |
