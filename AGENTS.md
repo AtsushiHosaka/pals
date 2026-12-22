@@ -38,6 +38,9 @@ The implementation submodules may be empty until initialized. Parent-level plann
 - 進捗、判断、ブロッカーの正本は、この親リポジトリ（`AtsushiHosaka/pals`）の Issue、Project、Discussions に置く。大会期間中は公開リポジトリで、オーナーは公開を承知している（大会後に非公開へ戻す予定）。ただし、秘密、トークン、認証情報、内部ホスト名やIP、個人情報は書かない。仕様の正本は引き続き `specs/` で、Issue は進行と判断の記録に使う。
 - Issue ごとに、担当チャットまたはセッションのURL、関連PR、状態を本文に書く。オーナーが Project のボードから、どの Issue をどのセッションが進めているかを追えるようにする。
 - 作業を始める前に、既存の Issue を検索する。なければ作る。着手したら `status:in-progress` を付け、担当（`owner:claude` / `owner:codex` / `owner:user`）、領域（`area:*`）、担当チャットまたはセッションのURL、関連PRを本文に書く。他者が `status:in-progress` にしている領域は、同じファイルを触らない。
+- open の Issue には `status:ready`（着手できる）、`status:in-progress`（担当セッションがいま動かしている）、`status:blocked`、`status:needs-decision`（オーナーの返信待ち）のどれか1つを必ず付ける。動かすのをやめたら `in-progress` を外す。
+- Issue は親リポジトリだけに作る。サブモジュールのリポジトリには作らない。
+- エージェントが Issue に投稿するコメントは、末尾に `<!-- agent -->` を付ける。オーナーと同じアカウントで投稿するため、印がないと[返信の監視](docs/issue-watch.md)がオーナーの返信とみなす。
 - オーナーの判断が要るときは `status:needs-decision` を付け、質問と選択肢を書く。オーナーの回答は `type:decision` の Issue か Discussion に、日付、理由、選ばなかった案、影響とあわせて残す。判断を口頭やチャットだけで終わらせない。
 - 承認や前提条件を待つ間は、該当する操作を保留し、独立して進められる作業を続ける。権限内で進められる作業が尽き、外部の判断や状態の変化が必要になった時点で `status:blocked` を付け、待ち先と再開条件を明記する。完了したら根拠のPR・記録を本文に書き、`status:done` を付けて閉じる。
 - 担当の分け方（現在）: Draft と Recipe の DB の拡充と検証（`area:draft-recipe-db`）は Codex が担当する。Claude は着手前に Issue で重複を確認する。
